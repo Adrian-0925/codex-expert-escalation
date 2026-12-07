@@ -1,0 +1,56 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary", "root_cause", "decisions", "files_changed", "verification", "handback", "open_questions"],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["solved", "partial", "blocked"],
+      "description": "solved: the sub-problem is resolved and verified. partial: progress made, see handback. blocked: cannot proceed without the user."
+    },
+    "summary": {"type": "string", "description": "Two to five sentences on what you found and did."},
+    "root_cause": {"type": "string", "description": "The underlying cause or the key insight. Empty string if not applicable."},
+    "decisions": {
+      "type": "array",
+      "description": "Decisions the executor must follow from now on.",
+      "items": {"type": "string"}
+    },
+    "files_changed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "change"],
+        "properties": {
+          "path": {"type": "string"},
+          "change": {"type": "string"}
+        }
+      }
+    },
+    "verification": {
+      "type": "array",
+      "description": "Commands you actually ran and what they showed.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "passed", "output_excerpt"],
+        "properties": {
+          "command": {"type": "string"},
+          "passed": {"type": "boolean"},
+          "output_excerpt": {"type": "string"}
+        }
+      }
+    },
+    "handback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["next_steps", "verify_commands", "replan_if"],
+      "properties": {
+        "next_steps": {"type": "array", "items": {"type": "string"}, "description": "Ordered steps for the executor to continue with."},
+        "verify_commands": {"type": "array", "items": {"type": "string"}, "description": "Commands the executor should run to confirm the result."},
+        "replan_if": {"type": "array", "items": {"type": "string"}, "description": "Concrete signs that mean the executor should stop and escalate again rather than improvise."}
+      }
+    },
+    "open_questions": {"type": "array", "items": {"type": "string"}, "description": "Questions only the user can answer. Empty if none."}
+  }
+}

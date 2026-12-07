@@ -1,0 +1,107 @@
+"""Configuration loading. Role names, not model names, are what the code uses."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+DEFAULTS: dict = {
+    "roles": {
+        # The executor is the Codex Desktop thread itself; the model is chosen in the
+        # Desktop model picker. This value is what the user *intends* to run there and
+        # is reported back so the thread can check it. It is not enforced.
+        "executor_model": "gpt-6.2-sol",
+        "executor_reasoning_effort": "medium",
+        "expert_model": "gpt-6.2-astra",
+        "expert_reasoning_effort": "high",
+    },
+    "budget": {
+        "max_escalations_per_task": 2,
+        "max_failed_verifications_per_step": 2,
+        "max_records_per_task": 200,
+        "expert_timeout_sec": 1200,
+    },
+    "expert": {
+        # "exec": the MCP server runs `codex exec` for the expert (model/effort pinned by flags,
+        #         exact token usage from the JSON event stream).
+        # "native": the Desktop thread spawns the custom agent `relay_expert` itself and reports
+        #         the result back with relay_handback.
+        "backend": "exec",
+        # "auto" = newest Desktop-bundled codex.exe, then `codex` on PATH. Can be a list.
+        "codex_command": "auto",
+        "sandbox_for_patch": "workspace-write",
+        "sandbox_for_advice": "read-only",
+        "persist_sessions": False,
+        "native_agent_type": "relay_expert",
+        # Name under which this server is registered in config.toml; disabled for the expert.
+        "mcp_server_name": "relay",
+        "extra_args": [],
+    },
+    "context": {
+        "max_diff_chars": 20000,
+        "max_evidence_chars": 4000,
+    },
+    "usage": {
+        # Read ChatGPT plan rate-limit percentages through `codex app-server`
+        # (account/rateLimits/read). Costs no model tokens.
+        "read_rate_limits": True,
+        "rate_limit_timeout_sec": 20,
+    },
+}
+
+
+@dataclass
+class Config:
+    roles: dict = field(default_factory=dict)
+    budget: dict = field(default_factory=dict)
+    expert: dict = field(default_factory=dict)
+    context: dict = field(default_factory=dict)
+    usage: dict = field(default_factory=dict)
+    source: str = "defaults"
+
+    def to_public(self) -> dict:
+        return {f.name: getattr(self, f.name) for f in fields(self)}
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in base.items()}
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def candidate_paths(workspace: str | None) -> list[Path]:
+    paths = []
+    env = os.environ.get("RELAY_CONFIG")
+    if env:
+        paths.append(Path(env))
+    if workspace:
+        paths.append(Path(workspace) / ".relay" / "relay.toml")
+    paths.append(REPO_ROOT / "config" / "relay.toml")
+    return paths
+
+
+def load(workspace: str | None = None) -> Config:
+    data = DEFAULTS
+    source = "defaults"
+    for p in candidate_paths(workspace):
+        if p.is_file():
+            with p.open("rb") as fh:
+                data = _merge(DEFAULTS, tomllib.load(fh))
+            source = str(p)
+            break
+    return Config(
+        roles=data["roles"],
+        budget=data["budget"],
+        expert=data["expert"],
+        context=data["context"],
+        usage=data["usage"],
+        source=source,
+    )

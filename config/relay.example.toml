@@ -1,0 +1,36 @@
+# Codex Relay configuration. Copy to config/relay.toml (git-ignored) or to
+# <project>/.relay/relay.toml for a per-project override. RELAY_CONFIG=<path> wins over both.
+# Check model names and efforts against your own account first:
+#   codex debug models     (or the Desktop model picker)
+
+[roles]
+# The executor is the Desktop thread itself; pick this model in the Desktop model picker.
+# It is reported back to the thread, not enforced.
+executor_model = "gpt-6.2-sol"
+executor_reasoning_effort = "medium"
+expert_model = "gpt-6.2-astra"
+expert_reasoning_effort = "high"
+
+[budget]
+max_escalations_per_task = 2          # expert runs per task; then stop_and_report
+max_failed_verifications_per_step = 2 # the 2nd failure of a step's check advises escalation
+max_records_per_task = 200            # circuit breaker for runaway loops
+expert_timeout_sec = 1200             # the expert process is killed after this
+
+[expert]
+backend = "exec"                      # "exec" (server runs `codex exec`) or "native" (Desktop sub-agent)
+codex_command = "auto"                # "auto" = newest Desktop-bundled codex.exe, else `codex` on PATH
+sandbox_for_patch = "workspace-write"
+sandbox_for_advice = "read-only"
+persist_sessions = false              # true keeps the expert's session in Codex history
+native_agent_type = "relay_expert"
+mcp_server_name = "relay"             # must match the name used in config.toml
+extra_args = []
+
+[context]
+max_diff_chars = 20000
+max_evidence_chars = 4000
+
+[usage]
+read_rate_limits = true               # account/rateLimits/read via `codex app-server`; no model call
+rate_limit_timeout_sec = 20

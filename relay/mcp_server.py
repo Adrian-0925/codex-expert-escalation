@@ -1,0 +1,186 @@
+"""Minimal MCP server over stdio (newline-delimited JSON-RPC 2.0). Standard library only."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import traceback
+
+from . import __version__
+from .tools import DELIVERABLES, REASONS, TOOLS, ToolError
+
+PROTOCOL_VERSION = "2025-06-18"
+
+INSTRUCTIONS = (
+    "Codex Relay keeps a task ledger and hands one hard sub-problem at a time to a stronger expert model. "
+    "Use these tools only when the `relay` skill is active or the user asks for relay mode. "
+    "Always pass `workspace` as the absolute path of the project root."
+)
+
+WS = {"type": "string", "description": "Absolute path of the project root (the thread's working directory)."}
+STRS = {"type": "array", "items": {"type": "string"}}
+
+SCHEMAS = {
+    "relay_start": {
+        "description": "Start (or resume) a relay task in this workspace. Returns the roles, budgets and, when "
+                       "resuming, the saved plan, records and escalations.",
+        "properties": {
+            "workspace": WS,
+            "goal": {"type": "string", "description": "The user's goal in one or two sentences."},
+            "acceptance_criteria": {**STRS, "description": "Checkable conditions that mean the task is done."},
+            "constraints": {**STRS, "description": "Constraints confirmed with the user or the repo."},
+            "plan": {**STRS, "description": "Short ordered plan; name each step so records can refer to it."},
+            "force_new": {"type": "boolean", "description": "Supersede an active task instead of resuming it."},
+        },
+        "required": ["workspace", "goal", "acceptance_criteria"],
+    },
+    "relay_record": {
+        "description": "Record an attempt, a verification result, a note or a finished step. Returns the next "
+                       "action: continue, escalate, or stop_and_report.",
+        "properties": {
+            "workspace": WS,
+            "step": {"type": "string", "description": "Plan step name this record belongs to."},
+            "kind": {"type": "string", "enum": ["attempt", "verification", "note", "step_done"]},
+            "outcome": {"type": "string", "enum": ["pass", "fail", "info"]},
+            "summary": {"type": "string"},
+            "command": {"type": "string", "description": "The exact command that was run, if any."},
+            "evidence": {"type": "string", "description": "Relevant output excerpt (error text, failing assertion)."},
+        },
+        "required": ["workspace", "step", "kind", "outcome", "summary"],
+    },
+    "relay_escalate": {
+        "description": "Hand ONE specific sub-problem to the expert model with a structured handoff. With the exec "
+                       "backend this call blocks until the expert finishes and returns its result; do not edit files "
+                       "meanwhile. With the native backend it returns spawn settings instead.",
+        "properties": {
+            "workspace": WS,
+            "reason": {"type": "string", "enum": REASONS},
+            "step": {"type": "string"},
+            "question": {"type": "string", "description": "The precise sub-problem the expert must solve."},
+            "deliverable": {"type": "string", "enum": DELIVERABLES,
+                            "description": "patch = expert edits files; decision/diagnosis = read-only advice."},
+            "completed": {**STRS, "description": "Work already done and verified; the expert will not redo it."},
+            "failed_attempts": {**STRS, "description": "What was tried and how it failed."},
+            "blockers": {"type": "string", "description": "What exactly is blocking, with evidence."},
+            "relevant_files": {**STRS, "description": "Workspace-relative paths the expert should start from."},
+            "verification_commands": {**STRS, "description": "Commands that prove the sub-problem is solved."},
+            "notes": {"type": "string"},
+        },
+        "required": ["workspace", "reason", "step", "question", "deliverable", "failed_attempts", "blockers"],
+    },
+    "relay_handback": {
+        "description": "Native backend only: record the JSON result returned by the relay_expert sub-agent.",
+        "properties": {
+            "workspace": WS,
+            "escalation_id": {"type": "string"},
+            "expert_result": {"description": "The expert's JSON result (object, or the raw text if it is not JSON)."},
+        },
+        "required": ["workspace", "escalation_id", "expert_result"],
+    },
+    "relay_status": {
+        "description": "Show the active (or a given) task: plan, step stats, recent records, escalations, budget. "
+                       "Use it to resume after an interruption.",
+        "properties": {"workspace": WS, "task_id": {"type": "string"}},
+        "required": ["workspace"],
+    },
+    "relay_finish": {
+        "description": "Close the task after checking the acceptance criteria. Writes REPORT.md with usage.",
+        "properties": {
+            "workspace": WS,
+            "outcome": {"type": "string", "enum": ["completed", "partial", "abandoned"]},
+            "summary": {"type": "string"},
+            "acceptance_results": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"criterion": {"type": "string"}, "passed": {"type": "boolean"},
+                               "evidence": {"type": "string"}},
+                "required": ["criterion", "passed"]}},
+        },
+        "required": ["workspace", "outcome", "acceptance_results"],
+    },
+}
+
+
+def tool_list() -> list[dict]:
+    return [{"name": name, "description": s["description"],
+             "inputSchema": {"type": "object", "properties": s["properties"], "required": s["required"]}}
+            for name, s in SCHEMAS.items()]
+
+
+class Server:
+    def __init__(self, inp=None, out=None):
+        self.inp = inp or sys.stdin
+        self.out = out or sys.stdout
+        self.write_lock = threading.Lock()
+        self.threads: list[threading.Thread] = []
+
+    def send(self, msg: dict) -> None:
+        data = json.dumps({"jsonrpc": "2.0", **msg}, ensure_ascii=False)
+        with self.write_lock:
+            self.out.write(data + "\n")
+            self.out.flush()
+
+    def handle(self, msg: dict) -> None:
+        method = msg.get("method")
+        mid = msg.get("id")
+        if mid is None:
+            return  # notification (initialized, cancelled, ...)
+        try:
+            if method == "initialize":
+                client_ver = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL_VERSION
+                self.send({"id": mid, "result": {
+                    "protocolVersion": client_ver,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "codex-relay", "version": __version__},
+                    "instructions": INSTRUCTIONS}})
+            elif method == "ping":
+                self.send({"id": mid, "result": {}})
+            elif method == "tools/list":
+                self.send({"id": mid, "result": {"tools": tool_list()}})
+            elif method == "tools/call":
+                params = msg.get("params") or {}
+                t = threading.Thread(target=self._call, args=(mid, params), daemon=True)
+                t.start()
+                self.threads.append(t)
+            else:
+                self.send({"id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+        except Exception as exc:  # noqa: BLE001
+            self.send({"id": mid, "error": {"code": -32603, "message": str(exc)}})
+
+    def _call(self, mid, params: dict) -> None:
+        name = params.get("name")
+        args = params.get("arguments") or {}
+        fn = TOOLS.get(name)
+        if fn is None:
+            self.send({"id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}})
+            return
+        try:
+            result = fn(args)
+            text = json.dumps(result, ensure_ascii=False, indent=1)
+            self.send({"id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": False}})
+        except (ToolError, ValueError) as exc:
+            self.send({"id": mid, "result": {"content": [{"type": "text", "text": f"relay error: {exc}"}],
+                                             "isError": True}})
+        except Exception as exc:  # noqa: BLE001
+            sys.stderr.write(traceback.format_exc())
+            self.send({"id": mid, "result": {"content": [{"type": "text", "text": f"relay internal error: {exc}"}],
+                                             "isError": True}})
+
+    def serve(self) -> None:
+        for line in self.inp:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            self.handle(msg)
+        for t in self.threads:
+            t.join(timeout=5)
+
+
+def main() -> None:
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
+    Server().serve()

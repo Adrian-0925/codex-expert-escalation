@@ -1,0 +1,335 @@
+"""Offline tests: no model calls. The codex binary is replaced by tests/fake_codex.py."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from relay import tools  # noqa: E402
+from relay.state import Store  # noqa: E402
+
+FAKE = str(ROOT / "tests" / "fake_codex.py")
+
+
+def git(ws, *args):
+    subprocess.run(["git", "-C", ws, *args], check=True, capture_output=True)
+
+
+class RelayTestBase(unittest.TestCase):
+    backend = "exec"
+    extra_cfg = ""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="relay-test-")
+        self.ws = os.path.join(self.tmp, "ws")
+        os.makedirs(self.ws)
+        git(self.ws, "init", "-q")
+        git(self.ws, "config", "user.email", "t@example.invalid")
+        git(self.ws, "config", "user.name", "t")
+        Path(self.ws, "calc.py").write_text("def f(x):\n    return x\n", encoding="utf-8")
+        git(self.ws, "add", ".")
+        git(self.ws, "commit", "-q", "-m", "init")
+        self.argv_log = os.path.join(self.tmp, "argv.jsonl")
+        cfg = Path(self.tmp, "relay.toml")
+        cmd = json.dumps([sys.executable, FAKE])
+        cfg.write_text(
+            f"[expert]\nbackend = \"{self.backend}\"\ncodex_command = {cmd}\n"
+            f"[budget]\nexpert_timeout_sec = 5\nmax_escalations_per_task = 2\n" + self.extra_cfg,
+            encoding="utf-8")
+        self.env_backup = dict(os.environ)
+        os.environ["RELAY_CONFIG"] = str(cfg)
+        os.environ["FAKE_ARGV_LOG"] = self.argv_log
+        os.environ["FAKE_EXPERT_EDIT"] = "calc.py::def f(x):\n    return x + 1\n"
+        for k in ("FAKE_QUOTA", "FAKE_EXPERT_MODE", "RELAY_ROLE", "RELAY_CODEX_COMMAND"):
+            os.environ.pop(k, None)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.env_backup)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def start(self, **kw):
+        args = {"workspace": self.ws, "goal": "Make f increment", "acceptance_criteria": ["f(1) == 2"],
+                "constraints": ["no new deps"], "plan": ["fix-f", "test"]}
+        args.update(kw)
+        return tools.relay_start(args)
+
+    def fail(self, step="fix-f"):
+        return tools.relay_record({"workspace": self.ws, "step": step, "kind": "verification", "outcome": "fail",
+                                   "summary": "test failed", "command": "python -m unittest",
+                                   "evidence": "AssertionError: 1 != 2"})
+
+    def escalate(self, **kw):
+        args = {"workspace": self.ws, "reason": "repeated_failure", "step": "fix-f",
+                "question": "Why does f(1) return 1 and how should it be fixed?", "deliverable": "patch",
+                "completed": ["read calc.py"], "failed_attempts": ["changed docstring"],
+                "blockers": "test keeps failing", "relevant_files": ["calc.py"],
+                "verification_commands": ["python -c \"import calc; assert calc.f(1)==2\""]}
+        args.update(kw)
+        return tools.relay_escalate(args)
+
+
+class ExecBackendTests(RelayTestBase):
+    def test_second_failure_advises_escalation(self):
+        self.start()
+        self.assertEqual(self.fail()["action"], "continue")
+        self.assertEqual(self.fail()["action"], "escalate")
+
+    def test_escalation_runs_expert_and_records_everything(self):
+        self.start()
+        self.fail(); self.fail()
+        out = self.escalate()
+        self.assertEqual(out["status"], "completed")
+        self.assertEqual(out["expert_result"]["status"], "solved")
+        self.assertEqual(out["files_changed_in_workspace"], ["calc.py"])
+        self.assertEqual(out["usage"]["input_tokens"], 1000)
+        self.assertEqual(out["action"], "continue_from_handback")
+        self.assertIn("return x + 1", Path(self.ws, "calc.py").read_text(encoding="utf-8"))
+        handoff = Path(out["handoff_path"]).read_text(encoding="utf-8")
+        for section in ("## 1. User goal", "### Acceptance criteria", "## 2. Confirmed constraints",
+                        "## 3. Plan and completed work", "## 4. Current code state", "## 5. Commands run",
+                        "## 6. Failed attempts", "## 7. Current blocker", "## 8. What is needed"):
+            self.assertIn(section, handoff)
+        self.assertIn("AssertionError: 1 != 2", handoff)
+        call = json.loads(Path(self.argv_log).read_text(encoding="utf-8").splitlines()[-1])
+        argv = call["argv"]
+        self.assertEqual(argv[argv.index("-m") + 1], "gpt-6.2-astra")
+        self.assertIn('model_reasoning_effort="high"', argv)
+        self.assertEqual(argv[argv.index("-s") + 1], "workspace-write")
+        self.assertIn("mcp_servers.relay.enabled=false", argv)
+        self.assertIn("agents.enabled=false", argv)
+        self.assertIn("--ephemeral", argv)
+        self.assertEqual(call["role_env"], "expert")
+        st = tools.relay_status({"workspace": self.ws})
+        self.assertEqual(st["steps"]["fix-f"]["failed_since_escalation"], 0)
+        self.assertEqual(st["escalations_remaining"], 1)
+        self.assertIsNone(st["in_flight"])
+
+    def test_advice_deliverable_is_read_only(self):
+        self.start()
+        self.escalate(deliverable="decision", reason="design_decision")
+        argv = json.loads(Path(self.argv_log).read_text(encoding="utf-8").splitlines()[-1])["argv"]
+        self.assertEqual(argv[argv.index("-s") + 1], "read-only")
+
+    def test_budget_stops_loops(self):
+        self.start()
+        self.assertEqual(self.escalate()["status"], "completed")
+        self.assertEqual(self.escalate()["status"], "completed")
+        out = self.escalate()
+        self.assertEqual(out["status"], "refused")
+        self.assertEqual(out["action"], "stop_and_report")
+        self.fail(); r = self.fail()
+        self.assertEqual(r["action"], "stop_and_report")
+
+    def test_quota_reached_skips_without_spending_budget(self):
+        os.environ["FAKE_QUOTA"] = "reached"
+        self.start()
+        out = self.escalate()
+        self.assertEqual(out["status"], "skipped_quota")
+        self.assertFalse(Path(self.argv_log).exists())
+        self.assertEqual(tools.relay_status({"workspace": self.ws})["escalations_remaining"], 2)
+
+    def test_expert_cannot_escalate(self):
+        self.start()
+        os.environ["RELAY_ROLE"] = "expert"
+        with self.assertRaises(tools.ToolError):
+            self.escalate()
+
+    def test_timeout_and_garbage_are_reported(self):
+        self.start()
+        os.environ["FAKE_EXPERT_MODE"] = "sleep"
+        out = self.escalate()
+        self.assertEqual(out["status"], "timed_out")
+        self.assertEqual(out["action"], "inspect_then_decide")
+        os.environ["FAKE_EXPERT_MODE"] = "garbage"
+        out = self.escalate()
+        self.assertEqual(out["status"], "failed")
+        self.assertIn("could not produce JSON", out["raw_final_message"])
+
+    def test_blocked_expert_stops(self):
+        self.start()
+        os.environ["FAKE_EXPERT_MODE"] = "blocked"
+        self.assertEqual(self.escalate()["action"], "stop_and_report")
+
+    def test_resume_and_interrupted_escalation(self):
+        self.start()
+        self.fail()
+        store = Store(self.ws)
+        state = store.load(store.active_task_id())
+        state["escalations"].append({"id": "E1", "status": "running", "backend": "exec", "reason": "x",
+                                     "counts_against_budget": True})
+        state["in_flight"] = "E1"
+        store.save(state)
+        out = self.start(goal="something else")
+        self.assertTrue(out["resumed"])
+        self.assertEqual(out["goal"], "Make f increment")
+        self.assertIn("interrupted", out["warning"])
+        self.assertEqual(out["escalations"][0]["status"], "interrupted")
+        self.assertIsNone(out["in_flight"])
+
+    def test_finish_writes_report(self):
+        self.start()
+        self.escalate()
+        out = tools.relay_finish({"workspace": self.ws, "outcome": "completed", "summary": "done",
+                                  "acceptance_results": [{"criterion": "f(1) == 2", "passed": True,
+                                                          "evidence": "assert ok"}]})
+        report = Path(out["report_path"]).read_text(encoding="utf-8")
+        self.assertIn("Expert tokens: input 1000 (cached 400)", report)
+        self.assertIn("start 42 -> finish 42", report)
+        self.assertIsNone(Store(self.ws).active_task_id())
+        self.assertTrue(Path(self.ws, ".relay", ".gitignore").exists())
+
+    def test_force_new_supersedes(self):
+        first = self.start()
+        second = self.start(force_new=True, goal="new goal")
+        self.assertFalse(second["resumed"])
+        self.assertNotEqual(first["task_id"], second["task_id"])
+
+
+class UsageHookTests(RelayTestBase):
+    def run_hook(self, payload):
+        return subprocess.run([sys.executable, str(ROOT / "relay_usage_hook.py")], input=json.dumps(payload),
+                              capture_output=True, text=True, encoding="utf-8", timeout=30)
+
+    def test_hook_logs_only_during_active_task_and_finish_aggregates(self):
+        payload = {"hook_event_name": "PostModelRequest", "cwd": self.ws, "session_id": "s", "turn_id": "t",
+                   "model": "gpt-6.2-sol", "status": "ok",
+                   "token_usage": {"input_tokens": 500, "output_tokens": 70, "note": "x"}}
+        r = self.run_hook(payload)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        log = Path(self.ws, ".relay", "usage-hook.jsonl")
+        self.assertFalse(log.exists())  # no active task -> nothing logged
+        self.start()
+        self.run_hook(payload)
+        self.run_hook({**payload, "model": "gpt-6.2-astra", "agent_type": "relay_expert"})
+        self.assertEqual(self.run_hook({"garbage": True}).returncode, 0)
+        self.assertEqual(subprocess.run([sys.executable, str(ROOT / "relay_usage_hook.py")], input="not json",
+                                        capture_output=True, text=True).returncode, 0)
+        out = tools.relay_finish({"workspace": self.ws, "outcome": "partial", "acceptance_results": []})
+        usage = out["hook_usage_by_model"]
+        self.assertEqual(usage["gpt-6.2-sol (root)"], {"requests": 1, "input_tokens": 500, "output_tokens": 70})
+        self.assertEqual(usage["gpt-6.2-astra (relay_expert)"]["requests"], 1)
+        self.assertIn("gpt-6.2-sol (root)", Path(out["report_path"]).read_text(encoding="utf-8"))
+
+    def test_hooks_tool_add_remove_preserves_other_hooks(self):
+        home = Path(self.tmp, "codexhome")
+        home.mkdir()
+        original = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other.cmd", "timeout": 5}]}]}}
+        (home / "hooks.json").write_text(json.dumps(original), encoding="utf-8")
+        env = {**os.environ, "CODEX_HOME": str(home)}
+        tool = str(ROOT / "scripts" / "hooks_tool.py")
+        subprocess.run([sys.executable, tool, "add"], env=env, check=True, capture_output=True)
+        subprocess.run([sys.executable, tool, "add"], env=env, check=True, capture_output=True)
+        data = json.loads((home / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(data["hooks"]["PostModelRequest"]), 1)
+        self.assertEqual(data["hooks"]["Stop"], original["hooks"]["Stop"])
+        subprocess.run([sys.executable, tool, "remove"], env=env, check=True, capture_output=True)
+        self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")), original)
+        self.assertTrue(list(home.glob("hooks.json.relay-backup-*")))
+
+
+class SingleModelTests(RelayTestBase):
+    extra_cfg = ('[roles]\nexecutor_model = "m"\nexpert_model = "m"\n'
+                 'executor_reasoning_effort = "high"\nexpert_reasoning_effort = "high"\n')
+
+    def test_same_model_degrades_to_single_agent(self):
+        self.start()
+        out = self.escalate()
+        self.assertEqual(out["status"], "single_model")
+        self.assertFalse(Path(self.argv_log).exists())
+
+
+class NativeBackendTests(RelayTestBase):
+    backend = "native"
+
+    def test_native_spawn_then_handback(self):
+        self.start()
+        out = self.escalate()
+        self.assertEqual(out["status"], "approved")
+        self.assertEqual(out["spawn"]["agent_type"], "relay_expert")
+        self.assertEqual(out["spawn"]["fork_turns"], "none")
+        self.assertFalse(Path(self.argv_log).exists())
+        again = self.escalate()
+        self.assertEqual(again["status"], "refused")
+        Path(self.ws, "calc.py").write_text("def f(x):\n    return x + 1\n", encoding="utf-8")
+        res = tools.relay_handback({"workspace": self.ws, "escalation_id": out["escalation_id"],
+                                    "expert_result": json.dumps({"status": "solved", "summary": "ok",
+                                                                 "handback": {"next_steps": [], "verify_commands": [],
+                                                                              "replan_if": []}})})
+        self.assertEqual(res["status"], "completed")
+        self.assertEqual(res["files_changed_in_workspace"], ["calc.py"])
+        self.assertIsNone(tools.relay_status({"workspace": self.ws})["in_flight"])
+
+
+class McpProtocolTests(RelayTestBase):
+    def test_stdio_round_trip(self):
+        p = subprocess.Popen([sys.executable, str(ROOT / "relay_mcp.py")], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        msgs = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+             "params": {"name": "relay_status", "arguments": {"workspace": self.ws}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+             "params": {"name": "relay_status", "arguments": {"workspace": "relative/path"}}},
+        ]
+        out, err = p.communicate("\n".join(json.dumps(m) for m in msgs) + "\n", timeout=60)
+        replies = {r["id"]: r for r in map(json.loads, out.splitlines())}
+        self.assertEqual(replies[1]["result"]["serverInfo"]["name"], "codex-relay")
+        names = sorted(t["name"] for t in replies[2]["result"]["tools"])
+        self.assertEqual(names, ["relay_escalate", "relay_finish", "relay_handback", "relay_record",
+                                 "relay_start", "relay_status"])
+        self.assertFalse(replies[3]["result"]["isError"])
+        self.assertTrue(replies[4]["result"]["isError"])
+
+    def test_full_flow_over_stdio(self):
+        """start -> 2 failed verifications -> escalate (expert subprocess) -> pass -> finish, all via MCP."""
+        p = subprocess.Popen([sys.executable, str(ROOT / "relay_mcp.py")], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        seq = iter(range(100, 200))
+
+        def call(name, **args):
+            mid = next(seq)
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": mid, "method": "tools/call",
+                                      "params": {"name": name, "arguments": {"workspace": self.ws, **args}}}) + "\n")
+            p.stdin.flush()
+            while True:
+                msg = json.loads(p.stdout.readline())
+                if msg.get("id") == mid:
+                    res = msg["result"]
+                    self.assertFalse(res["isError"], res["content"][0]["text"])
+                    return json.loads(res["content"][0]["text"])
+
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n")
+        p.stdin.flush()
+        p.stdout.readline()
+        call("relay_start", goal="g", acceptance_criteria=["f(1)==2"], plan=["fix-f"])
+        fail = dict(step="fix-f", kind="verification", outcome="fail", summary="s", evidence="AssertionError")
+        call("relay_record", **fail)
+        self.assertEqual(call("relay_record", **fail)["action"], "escalate")
+        esc = call("relay_escalate", reason="repeated_failure", step="fix-f", deliverable="patch",
+                   question="Fix f so that f(1) returns 2 without breaking callers.",
+                   failed_attempts=["a"], blockers="b", relevant_files=["calc.py"])
+        self.assertEqual(esc["status"], "completed")
+        self.assertEqual(esc["files_changed_in_workspace"], ["calc.py"])
+        call("relay_record", step="fix-f", kind="verification", outcome="pass", summary="ok")
+        fin = call("relay_finish", outcome="completed",
+                   acceptance_results=[{"criterion": "f(1)==2", "passed": True}])
+        self.assertEqual(fin["expert_usage_totals"]["runs"], 1)
+        p.stdin.close()
+        p.wait(timeout=30)
+        p.stdout.close()
+        p.stderr.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

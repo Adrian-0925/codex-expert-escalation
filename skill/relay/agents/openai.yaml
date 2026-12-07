@@ -1,0 +1,6 @@
+interface:
+  display_name: "Relay"
+  short_description: "Executor model works; expert model takes hard sub-problems"
+  default_prompt: "Use $relay for this task."
+policy:
+  allow_implicit_invocation: false

@@ -1,7 +1,7 @@
 # HANDOFF — Codex Relay（2026-12-07）
 
-给下一位审查/协作者。结论先行：**实现与离线验证已完成，真实模型与 Desktop 端到端验证被账号周额度阻塞**，
-阻塞解除后按 [docs/validation.md](docs/validation.md) 的步骤做一次最小验证即可。
+给下一位审查/协作者。结论先行：**第一阶段已在真实 Codex Desktop 中通过最小验收**（一次人为触发的升级，
+执行 → 专家 → 续接 → 结束全链路），基线见 [docs/acceptance-baseline.md](docs/acceptance-baseline.md)。
 
 ## 1. 实际环境与版本
 
@@ -56,14 +56,14 @@
 
 ## 6. 未验证内容
 
-- 任何真实模型调用（执行或专家）。
-- Desktop 中 `$relay` 显式调用是否注入 skill；code mode 下长时间 MCP 工具调用；Desktop 拉起的服务在 Windows 沙箱下再启动 `codex exec`。
+- 专家实际服务端模型（`codex exec --json` 不报告模型名，只能记请求值）。
 - native 后端的实际模型；用量 hook 的实际字段。
 - 自动升级策略是否有效；额度是否降低（无对照实验，不给比例）。
 
 ## 7. 是否在真实 Desktop 流程中成功运行
 
-**否。** 只验证到"配置能够加载"。
+**是（2026-12-07，提交 `16e4960`）。** 一个小任务、一次 explicit_request 升级，专家补丁通过全部 9 项测试，
+执行模型按 handback 续接并完成 CLI 入口。自动升级策略与额度节省仍未验证。
 
 ## 8. 是否使用现有订阅路径
 
@@ -76,19 +76,18 @@
 | 专家 input / cached / output / reasoning tokens | `codex exec --json` 的 `turn.completed` | 实测 |
 | 专家耗时 | 进程计时 | 实测 |
 | 订阅限额已用百分比（各窗口）与重置时间 | `account/rateLimits/read` | 实测，但整数百分比、覆盖账号全部使用，不能归因到单个任务 |
-| 执行模型 token | 可选 PostModelRequest hook | 未安装、字段未实测 |
+| 执行模型 token | Desktop 会话日志逐请求记录（验收时只读查看）；或可选 PostModelRequest hook | 会话日志实测可得；hook 未安装 |
 
 token 不等于订阅额度；没有计算任何节省比例。
 
 ## 10. 具体阻塞
 
-开发当天（2026-12-07）账号的 Codex 周额度已用满，`account/rateLimits/read` 显示 2026-12-10 07:54 UTC 重置。
-账号里有一次可用的"重置"机会；是否使用由账号所有者决定，本次开发没有使用。
+已解除：改用 Plus 账号后完成验收。注意 Desktop 审批模式「帮我批准」会额外运行审查模型（本次 12 轮），比较成本时需固定审批模式。
 
 ## 11. 下一步最有价值的工作
 
-1. 额度恢复后，按 validation.md 在 Desktop 跑一次最小验证（一次人为触发的升级），逐级记录结果。
-2. 根据实测确认/修正：code mode 中长调用的稳定性、Windows 沙箱下的子进程、skill 注入方式。
+1. 第二阶段（待所有者补充需求）。
+2. 已在 Desktop 实测确认：code mode 中约 70 秒的 MCP 调用、Windows 沙箱下的 `codex exec`、`$relay` 技能注入。
 3. 安装用量 hook，取得执行模型的真实 token，才能开始讨论成本。
 4. 设计一个小规模对照（同一任务：全次旗舰 / relay / 全旗舰各一次），在额度允许时再做；在此之前不宣称节省。
 5. 许可证已定为 MIT，提交沿用所有者开发邮箱；发布前再跑一遍 [docs/release-checklist.md](docs/release-checklist.md) 第 5 节的检查命令。

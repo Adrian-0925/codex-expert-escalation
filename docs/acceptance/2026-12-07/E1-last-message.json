@@ -1,0 +1,36 @@
+{
+  "status": "solved",
+  "summary": "Implemented `wrap()` in `textstats/__init__.py`. It packs whole words by display width and splits oversized words while keeping combining marks with their base characters. All 9 tests passed.",
+  "root_cause": "`wrap()` was a `NotImplementedError` stub.",
+  "decisions": [
+    "When a word does not fit on the current line, start it on a fresh line. If the word itself exceeds the width, split it and keep its final fragment available for the next word."
+  ],
+  "files_changed": [
+    {
+      "path": "textstats/__init__.py",
+      "change": "Replaced the `wrap()` stub with the implementation."
+    }
+  ],
+  "verification": [
+    {
+      "command": "python -m unittest",
+      "passed": true,
+      "output_excerpt": "Ran 9 tests in 0.000s\n\nOK"
+    }
+  ],
+  "handback": {
+    "next_steps": [
+      "Record the passing handback verification for the wrap step.",
+      "Implement the CLI in `textstats/__main__.py`.",
+      "Run and record the final unit suite and CLI example. For the example below, expect a word count of 4 and wrapped lines `the quick` and `brown fox`."
+    ],
+    "verify_commands": [
+      "python -m unittest",
+      "python -m textstats \"the quick brown fox\" 10"
+    ],
+    "replan_if": [
+      "If a Wrap test fails, capture its input, width, expected lines, and actual lines before changing the expert patch. The single allowed escalation has been used."
+    ]
+  },
+  "open_questions": []
+}

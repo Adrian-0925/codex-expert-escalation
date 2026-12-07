@@ -3,4 +3,3 @@ __pycache__/
 /config/relay.toml
 .relay/
 /examples/demo-task/.relay/
-/config/panel-state.json

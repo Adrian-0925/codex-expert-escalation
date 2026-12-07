@@ -350,11 +350,11 @@ class SettingsTests(unittest.TestCase):
         os.environ.update({"CODEX_HOME": str(self.home), "RELAY_CONFIG": str(self.relay_toml),
                            "FAKE_APPSERVER_LOG": str(self.log),
                            "RELAY_CODEX_COMMAND": json.dumps([sys.executable, FAKE])})
-        self.saved = (settings.RELAY_TOML, settings.PANEL_STATE)
-        settings.RELAY_TOML, settings.PANEL_STATE = self.relay_toml, Path(self.tmp, "panel-state.json")
+        self.saved = settings.RELAY_TOML
+        settings.RELAY_TOML = self.relay_toml
 
     def tearDown(self):
-        self.settings.RELAY_TOML, self.settings.PANEL_STATE = self.saved
+        self.settings.RELAY_TOML = self.saved
         os.environ.clear()
         os.environ.update(self.env_backup)
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -379,30 +379,18 @@ class SettingsTests(unittest.TestCase):
         (self.home / "config.toml").write_text('model = "x"\n', encoding="utf-8")
         self.assertFalse(self.settings.status()["installed"])
 
-    def test_switch_off_and_on_uses_codex_writer_and_restores_default(self):
+    def test_switch_uses_codex_writer_and_touches_only_relay(self):
         self.codex_config()
-        self.settings.set_enabled(True, follow_default=True)
-        reqs = self.requests()
-        self.assertEqual(reqs[0], {"method": "skills/config/write",
-                                   "params": {"path": str(self.home / "skills" / "relay" / "SKILL.md"), "enabled": True}})
-        edits = {e["keyPath"]: e["value"] for e in reqs[1]["params"]["edits"]}
-        self.assertEqual(edits, {"mcp_servers.relay.enabled": True, "model": "gpt-6.2-sol", "model_reasoning_effort": "medium"})
-        state = json.loads(self.settings.PANEL_STATE.read_text(encoding="utf-8"))
-        self.assertEqual(state["saved_default"], {"model": "gpt-6.2-astra", "effort": "xhigh"})
-
-        self.log.unlink()
-        self.settings.set_enabled(False, follow_default=True)
-        reqs = self.requests()
-        self.assertFalse(reqs[0]["params"]["enabled"])
-        edits = {e["keyPath"]: e["value"] for e in reqs[1]["params"]["edits"]}
-        self.assertEqual(edits, {"mcp_servers.relay.enabled": False, "model": "gpt-6.2-astra", "model_reasoning_effort": "xhigh"})
-        self.assertNotIn("saved_default", json.loads(self.settings.PANEL_STATE.read_text(encoding="utf-8")))
-
-    def test_switch_without_follow_leaves_default_model_alone(self):
-        self.codex_config()
-        self.settings.set_enabled(False)
-        edits = [e["keyPath"] for e in self.requests()[1]["params"]["edits"]]
-        self.assertEqual(edits, ["mcp_servers.relay.enabled"])
+        for on in (False, True):
+            if self.log.exists():
+                self.log.unlink()
+            self.settings.set_enabled(on)
+            reqs = self.requests()
+            self.assertEqual(reqs[0], {"method": "skills/config/write",
+                                       "params": {"path": str(self.home / "skills" / "relay" / "SKILL.md"), "enabled": on}})
+            self.assertEqual(reqs[1]["method"], "config/batchWrite")
+            self.assertEqual(reqs[1]["params"]["edits"],
+                             [{"keyPath": "mcp_servers.relay.enabled", "mergeStrategy": "upsert", "value": on}])
 
     def test_switch_refuses_when_not_installed(self):
         (self.home / "config.toml").write_text('model = "x"\n', encoding="utf-8")
@@ -410,26 +398,27 @@ class SettingsTests(unittest.TestCase):
             self.settings.set_enabled(True)
         self.assertEqual(self.requests(), [])
 
-    def test_set_roles_edits_relay_toml_and_agent(self):
+    def test_set_expert_edits_relay_toml_and_agent(self):
         import tomllib
         self.codex_config()
         before = self.relay_toml.read_text(encoding="utf-8")
-        st = self.settings.set_roles("gpt-6.1-sol", "low", "gpt-6.1-terra", "xhigh")
+        st = self.settings.set_expert("gpt-6.1-terra", "xhigh")
         after = self.relay_toml.read_text(encoding="utf-8")
-        self.assertEqual(st["roles"], {"executor_model": "gpt-6.1-sol", "executor_reasoning_effort": "low",
-                                       "expert_model": "gpt-6.1-terra", "expert_reasoning_effort": "xhigh"})
-        # comments and other sections survive; only the four role lines changed
+        self.assertEqual((st["roles"]["expert_model"], st["roles"]["expert_reasoning_effort"]), ("gpt-6.1-terra", "xhigh"))
+        self.assertEqual(st["roles"]["executor_model"], "gpt-6.2-sol")  # untouched
+        # comments and other sections survive; only the two expert lines changed
         changed = [a for a, b in zip(after.splitlines(), before.splitlines()) if a != b]
-        self.assertEqual(len(changed), 4, changed)
+        self.assertEqual(len(changed), 2, changed)
         self.assertEqual(len(after.splitlines()), len(before.splitlines()))
         agent = tomllib.loads((self.home / "agents" / "relay_expert.toml").read_text(encoding="utf-8"))
         self.assertEqual((agent["model"], agent["model_reasoning_effort"]), ("gpt-6.1-terra", "xhigh"))
         self.assertIn("developer_instructions", agent)
-        self.assertEqual(self.requests(), [])  # relay is on but not following: Codex default untouched
+        self.assertEqual(self.requests(), [])  # Codex's own config is not touched
         with self.assertRaises(ValueError):
-            self.settings.set_roles("bad model", "low", "x", "high")
+            self.settings.set_expert("bad model", "high")
         with self.assertRaises(ValueError):
-            self.settings.set_roles("a", "turbo", "x", "high")
+            self.settings.set_expert("gpt-6.1-terra", "turbo")
+        self.assertEqual(self.relay_toml.read_text(encoding="utf-8"), after)
 
     def test_list_models_from_catalog(self):
         models = self.settings.list_models()

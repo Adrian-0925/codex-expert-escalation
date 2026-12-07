@@ -1,4 +1,4 @@
-"""Relay on/off switch and default models, used by the control panel (relay_panel.pyw).
+"""Relay on/off switch and the expert model, used by the control panel (relay_panel.pyw).
 
 Codex's own config file is never edited as text here: every change to it goes through the
 documented `codex app-server` requests `config/batchWrite` and `skills/config/write`, the same
@@ -8,8 +8,12 @@ relay_expert agent) are edited directly.
 What the switch does:
   on  -> mcp_servers.<name>.enabled = true, relay skill enabled
   off -> mcp_servers.<name>.enabled = false, relay skill disabled (hidden from `$` completion)
-Optionally it also moves Codex's default model to the executor role while Relay is on and
-puts the previous default back when it is switched off.
+Codex Desktop reads both when it starts, so a change takes effect after Desktop is restarted
+(verified on Desktop 26.1201.5006.0).
+
+The executor model is not set here: it is whatever model the Codex thread runs, chosen in
+Desktop's own model picker (Desktop remembers that choice itself; config.toml's `model` did not
+decide it in testing).
 """
 
 from __future__ import annotations
@@ -29,7 +33,6 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$")
 
 RELAY_TOML = REPO_ROOT / "config" / "relay.toml"
 EXAMPLE_TOML = REPO_ROOT / "config" / "relay.example.toml"
-PANEL_STATE = REPO_ROOT / "config" / "panel-state.json"
 
 
 def codex_home() -> Path:
@@ -62,20 +65,8 @@ def _skill_enabled(cfg: dict, skill: Path) -> bool:
     return True
 
 
-def _read_state() -> dict:
-    try:
-        return json.loads(PANEL_STATE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def _write_state(state: dict) -> None:
-    PANEL_STATE.parent.mkdir(parents=True, exist_ok=True)
-    PANEL_STATE.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-
 def status() -> dict:
-    """Current switch position, Codex default model and Relay roles. Reads files only."""
+    """Current switch position and Relay roles. Reads files only."""
     home = codex_home()
     cfg = _read_codex_config(home)
     name = _server_name()
@@ -84,16 +75,12 @@ def status() -> dict:
     installed = server is not None and skill.is_file()
     server_on = server is not None and server.get("enabled", True) is not False
     skill_on = skill.is_file() and _skill_enabled(cfg, skill)
-    state = _read_state()
     return {
         "installed": installed,
         "enabled": installed and server_on and skill_on,
         "server_enabled": server_on,
         "skill_enabled": skill_on,
-        "codex_default": {"model": cfg.get("model"), "effort": cfg.get("model_reasoning_effort")},
         "roles": dict(load(None).roles),
-        "follow_default": bool(state.get("follow_default", False)),
-        "saved_default": state.get("saved_default"),
         "workspace_note": "A project's .relay/relay.toml, if present, overrides these roles in that project.",
     }
 
@@ -129,49 +116,56 @@ def _check(model: str, effort: str) -> None:
         raise ValueError(f"invalid reasoning effort: {effort!r}")
 
 
-def _codex_edits(cmd: list[str] | None, edits: list[dict], skill_on: bool | None) -> None:
+def _codex_edits(cmd: list[str] | None, edits: list[dict], skill_on: bool) -> None:
     cmd = cmd or codex_cli.resolve_command(load(None).expert.get("codex_command", "auto"))
     with codex_cli.AppServer(cmd) as srv:
-        if skill_on is not None:
-            srv.request("skills/config/write", {"path": str(skill_path()), "enabled": skill_on})
-        if edits:
-            srv.request("config/batchWrite", {"edits": edits, "reloadUserConfig": True})
+        srv.request("skills/config/write", {"path": str(skill_path()), "enabled": skill_on})
+        srv.request("config/batchWrite", {"edits": edits, "reloadUserConfig": True})
 
 
-def _default_edits(model: str | None, effort: str | None) -> list[dict]:
-    edits = []
-    if model:
-        edits.append({"keyPath": "model", "mergeStrategy": "replace", "value": model})
-    if effort:
-        edits.append({"keyPath": "model_reasoning_effort", "mergeStrategy": "replace", "value": effort})
-    return edits
-
-
-def set_enabled(on: bool, follow_default: bool = False, cmd: list[str] | None = None) -> dict:
-    """Switch Relay on or off for new Codex threads.
-
-    With follow_default, switching on saves Codex's current default model and sets the default to
-    the executor role; switching off (or turning follow_default off) restores the saved default.
-    """
-    st = status()
-    if not st["installed"]:
+def set_enabled(on: bool, cmd: list[str] | None = None) -> dict:
+    """Switch Relay on or off. Takes effect when Codex Desktop next starts."""
+    if not status()["installed"]:
         raise RuntimeError("Relay is not installed; run scripts\\install.ps1 first")
-    state = _read_state()
     edits = [{"keyPath": f"mcp_servers.{_server_name()}.enabled", "mergeStrategy": "upsert", "value": on}]
-    if on and follow_default:
-        roles = st["roles"]
-        _check(roles["executor_model"], roles["executor_reasoning_effort"])
-        if "saved_default" not in state:
-            state["saved_default"] = st["codex_default"]
-        edits += _default_edits(roles["executor_model"], roles["executor_reasoning_effort"])
-    elif state.get("saved_default") is not None:  # switched off, or no longer following
-        saved = state.pop("saved_default")
-        if saved.get("model"):
-            edits += _default_edits(saved.get("model"), saved.get("effort"))
-    state["follow_default"] = follow_default
     _codex_edits(cmd, edits, skill_on=on)
-    _write_state(state)
     return status()
+
+
+# --- Codex Desktop restart --------------------------------------------------------------
+
+_PS_RESTART = r"""
+$ErrorActionPreference = 'Stop'
+$pkg = Get-AppxPackage -Name 'OpenAI.Codex' | Select-Object -First 1
+if (-not $pkg) { Write-Output 'NOT_INSTALLED'; exit 0 }
+$loc = $pkg.InstallLocation
+function Get-CodexProcs { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($loc, [StringComparison]::OrdinalIgnoreCase) }) }
+$deadline = (Get-Date).AddSeconds(__WAIT__)
+while ((Get-CodexProcs).Count -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+if ((Get-CodexProcs).Count -gt 0) { Write-Output 'STILL_RUNNING'; exit 0 }
+Start-Sleep -Seconds 1
+Start-Process ('shell:AppsFolder\' + $pkg.PackageFamilyName + '!App')
+Write-Output 'RESTARTED'
+"""
+
+
+def restart_codex(wait_sec: int = 180) -> str:
+    """Wait for the user to quit Codex Desktop (File > Quit), then start it again.
+
+    Closing the window only hides Desktop in the tray, and force-killing it could interrupt its
+    own writes, so the quit is left to the user. If Desktop is not running it is simply started.
+    Returns "RESTARTED", "STILL_RUNNING" (not quit within wait_sec) or "NOT_INSTALLED".
+    """
+    import subprocess
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_RESTART.replace("__WAIT__", str(int(wait_sec)))],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=wait_sec + 60,
+        stdin=subprocess.DEVNULL, creationflags=codex_cli.CREATE_NO_WINDOW,
+    )
+    lines = [ln.strip() for ln in out.stdout.splitlines() if ln.strip()]
+    if not lines:
+        raise RuntimeError((out.stderr or "powershell returned nothing").strip()[-500:])
+    return lines[-1]
 
 
 # --- Relay's own files ------------------------------------------------------------------
@@ -209,34 +203,25 @@ def _set_toml_keys(path: Path, section: str, values: dict) -> None:
         tomllib.load(fh)  # refuse to leave a broken file behind (raises on error)
 
 
-def set_roles(executor_model: str, executor_effort: str, expert_model: str, expert_effort: str,
-              cmd: list[str] | None = None) -> dict:
-    """Change the default executor/expert models in config/relay.toml.
+def set_expert(model: str, effort: str) -> dict:
+    """Change the expert model and reasoning effort in config/relay.toml.
 
-    Also updates the optional native `relay_expert` agent, and — when Relay is on and the panel
-    is set to follow — Codex's default model.
+    Also updates the optional native `relay_expert` agent so both expert backends agree.
+    Read by the relay server at each escalation, so it applies to the next escalation.
     """
-    _check(executor_model, executor_effort)
-    _check(expert_model, expert_effort)
+    _check(model, effort)
     if not RELAY_TOML.is_file():
         shutil.copyfile(EXAMPLE_TOML, RELAY_TOML)
     backup = RELAY_TOML.read_bytes()
     try:
-        _set_toml_keys(RELAY_TOML, "roles", {
-            "executor_model": executor_model, "executor_reasoning_effort": executor_effort,
-            "expert_model": expert_model, "expert_reasoning_effort": expert_effort,
-        })
+        _set_toml_keys(RELAY_TOML, "roles", {"expert_model": model, "expert_reasoning_effort": effort})
     except Exception:
         RELAY_TOML.write_bytes(backup)
         raise
     agent = codex_home() / "agents" / "relay_expert.toml"
     if agent.is_file():
-        _set_toml_keys_top(agent, {"model": expert_model, "model_reasoning_effort": expert_effort})
-    st = status()
-    if st["enabled"] and st["follow_default"]:
-        _codex_edits(cmd, _default_edits(executor_model, executor_effort), skill_on=None)
-        st = status()
-    return st
+        _set_toml_keys_top(agent, {"model": model, "model_reasoning_effort": effort})
+    return status()
 
 
 def _set_toml_keys_top(path: Path, values: dict) -> None:

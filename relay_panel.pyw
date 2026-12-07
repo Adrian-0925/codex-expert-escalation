@@ -1,11 +1,13 @@
-"""Codex Relay control panel: one switch and the default models. Run with pythonw (no console).
+"""Codex Relay control panel: the on/off switch and the expert model. Run with pythonw (no console).
 
-Changes apply to Codex threads started after the change; a thread that is already open keeps the
-setup it started with.
+Codex Desktop reads the switch when it starts, so switching takes effect after a restart; the
+"重启 Codex" button waits for Desktop to be quit and opens it again. The expert model applies to
+relay tasks started after it is saved. The executor model is picked in Codex's own model picker.
 """
 
 from __future__ import annotations
 
+import queue
 import sys
 import threading
 import tkinter as tk
@@ -31,6 +33,8 @@ class Panel:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.models: list[dict] = []
+        self.results: queue.Queue = queue.Queue()
+        self.root.after(100, self.poll)
         root.title("Codex Relay")
         root.resizable(False, False)
         try:
@@ -46,33 +50,26 @@ class Panel:
         self.toggle_btn = ttk.Button(f, text="…", width=14, command=self.toggle, state="disabled")
         self.toggle_btn.grid(row=0, column=3, sticky="e")
 
-        self.follow_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            f, variable=self.follow_var,
-            text="开启时把 Codex 的默认模型切换为执行模型，关闭时恢复原来的默认模型",
-        ).grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 12))
-
-        self.rows = {}
-        for r, (key, title) in enumerate([("executor", "执行模型（日常干活）"), ("expert", "专家模型（处理难点）")], start=2):
-            ttk.Label(f, text=title).grid(row=r, column=0, sticky="w", pady=4)
-            model = ttk.Combobox(f, width=24)
-            model.grid(row=r, column=1, padx=6)
-            effort = ttk.Combobox(f, width=12, state="readonly")
-            effort.grid(row=r, column=2, padx=6)
-            model.bind("<<ComboboxSelected>>", lambda _e, k=key: self.refresh_efforts(k))
-            self.rows[key] = (model, effort)
-        self.save_btn = ttk.Button(f, text="保存模型", command=self.save, state="disabled")
-        self.save_btn.grid(row=2, column=3, rowspan=2, sticky="nse")
+        ttk.Label(f, text="专家模型（处理难点）").grid(row=1, column=0, sticky="w", pady=(14, 4))
+        self.model_box = ttk.Combobox(f, width=24)
+        self.model_box.grid(row=1, column=1, padx=6, pady=(14, 4))
+        self.effort_box = ttk.Combobox(f, width=12, state="readonly")
+        self.effort_box.grid(row=1, column=2, padx=6, pady=(14, 4))
+        self.model_box.bind("<<ComboboxSelected>>", lambda _e: self.refresh_efforts())
+        self.save_btn = ttk.Button(f, text="保存", command=self.save, state="disabled")
+        self.save_btn.grid(row=1, column=3, sticky="e", pady=(14, 4))
 
         self.note_var = tk.StringVar(value="")
         ttk.Label(f, textvariable=self.note_var, foreground="#666", wraplength=560, justify="left").grid(
-            row=4, column=0, columnspan=4, sticky="w", pady=(12, 0))
+            row=4, column=0, columnspan=3, sticky="w", pady=(12, 0))
+        self.restart_btn = ttk.Button(f, text="重启 Codex", command=self.restart, state="disabled")
+        self.restart_btn.grid(row=4, column=3, sticky="se", pady=(12, 0))
         self.load()
 
     # --- background work ---------------------------------------------------------------
     def run(self, work, done, busy_text):
-        self.toggle_btn.configure(state="disabled")
-        self.save_btn.configure(state="disabled")
+        for b in (self.toggle_btn, self.save_btn, self.restart_btn):
+            b.configure(state="disabled")
         self.note_var.set(busy_text)
 
         def target():
@@ -80,9 +77,18 @@ class Panel:
                 result, error = work(), None
             except Exception as exc:  # noqa: BLE001
                 result, error = None, exc
-            self.root.after(0, lambda: self.finish(done, result, error))
+            # Tk must only be touched from the main thread: hand the result over a queue.
+            self.results.put((done, result, error))
 
         threading.Thread(target=target, daemon=True).start()
+
+    def poll(self):
+        try:
+            while True:
+                self.finish(*self.results.get_nowait())
+        except queue.Empty:
+            pass
+        self.root.after(100, self.poll)
 
     def finish(self, done, result, error):
         if error is not None:
@@ -103,13 +109,11 @@ class Panel:
 
         def done(res):
             st, self.models = res
-            names = [m["id"] for m in self.models]
-            for model, _ in self.rows.values():
-                model.configure(values=names)
-            self.follow_var.set(st["follow_default"])
+            self.model_box.configure(values=[m["id"] for m in self.models])
             roles = st["roles"]
-            self.set_row("executor", roles["executor_model"], roles["executor_reasoning_effort"])
-            self.set_row("expert", roles["expert_model"], roles["expert_reasoning_effort"])
+            self.model_box.set(roles["expert_model"])
+            self.effort_box.configure(values=[effort_text(e) for e in self.efforts_for(roles["expert_model"])])
+            self.effort_box.set(effort_text(roles["expert_reasoning_effort"]))
             self.show(st)
             if not self.models:
                 self.note_var.set(self.note_var.get() + "\n（没能读取模型列表，可以直接输入模型名。）")
@@ -123,19 +127,12 @@ class Panel:
                 return m["efforts"]
         return list(settings.EFFORTS)
 
-    def set_row(self, key, model_id, effort):
-        model, eff = self.rows[key]
-        model.set(model_id)
-        eff.configure(values=[effort_text(e) for e in self.efforts_for(model_id)])
-        eff.set(effort_text(effort))
-
-    def refresh_efforts(self, key):
-        model, eff = self.rows[key]
-        options = self.efforts_for(model.get().strip())
-        current = effort_value(eff.get())
-        eff.configure(values=[effort_text(e) for e in options])
+    def refresh_efforts(self):
+        options = self.efforts_for(self.model_box.get().strip())
+        current = effort_value(self.effort_box.get())
+        self.effort_box.configure(values=[effort_text(e) for e in options])
         if current not in options:
-            eff.set(effort_text("medium" if "medium" in options else options[0]))
+            self.effort_box.set(effort_text("high" if "high" in options else options[0]))
 
     def show(self, st):
         if not st["installed"]:
@@ -146,36 +143,53 @@ class Panel:
             self.state_var.set("Relay：已开启" if on else "Relay：已关闭")
             self.toggle_btn.configure(text="关闭 Relay" if on else "开启 Relay", state="normal")
         self.save_btn.configure(state="normal")
-        d = st["codex_default"]
+        self.restart_btn.configure(state="normal")
         lines = [
-            f"Codex 当前默认模型：{d.get('model') or '未设置'} / {effort_text(d.get('effort') or '') or '未设置'}",
-            "开关和模型的改动对之后新建的 Codex 对话生效；已经打开的对话保持原样。",
-            "开启后，在 Codex 输入框输入 $relay 并从补全里选 Relay，再写任务。",
+            "开关要在 Codex Desktop 重启后才生效（点右边「重启 Codex」）。",
+            "专家模型保存后，对之后新开始的 relay 任务生效，不用重启。",
+            "执行模型就是 Codex 对话右下角选的模型，在 Codex 里直接换。",
+            "使用：在 Codex 的 Work 输入框输入 $relay，从补全里选 Relay，再写任务。",
         ]
-        if st["enabled"] and not st["follow_default"]:
-            lines.append("执行模型就是对话右下角模型选择器里选的模型；这里的执行模型只在勾选上面的选项时会被自动设为默认。")
         self.note_var.set("\n".join(lines))
         self.current = st
 
     # --- actions --------------------------------------------------------------------------
     def toggle(self):
         on = not self.current["enabled"]
-        follow = self.follow_var.get()
-        self.run(lambda: settings.set_enabled(on, follow_default=follow), self.show,
-                 "正在开启…" if on else "正在关闭…")
+
+        def done(st):
+            self.show(st)
+            if messagebox.askyesno(
+                    "Codex Relay",
+                    ("已开启" if on else "已关闭") + "，重启 Codex 后生效。现在重启吗？\n\n"
+                    "选「是」后，请在 Codex 里点「文件 → 退出」（File → Quit）；它退出后这里会自动重新打开。\n"
+                    "正在运行的对话会被中断，对话记录不会丢失。"):
+                self.restart(confirmed=True)
+
+        self.run(lambda: settings.set_enabled(on), done, "正在开启…" if on else "正在关闭…")
+
+    def restart(self, confirmed: bool = False):
+        if not confirmed and not messagebox.askokcancel(
+                "Codex Relay",
+                "点「确定」后，请在 Codex 里点「文件 → 退出」（英文界面是 File → Quit；只关窗口不算退出）。\n"
+                "Codex 退出后，这里会自动重新打开它，设置随之生效（最多等 3 分钟）。\n\n"
+                "正在运行的对话会被中断，对话记录不会丢失。"):
+            return
+
+        def done(res):
+            self.show(settings.status())
+            if res == "STILL_RUNNING":
+                messagebox.showwarning("Codex Relay", "3 分钟内没有等到 Codex 退出，已停止等待。退出 Codex 后可以再点一次「重启 Codex」。")
+            elif res == "NOT_INSTALLED":
+                messagebox.showwarning("Codex Relay", "没有找到 Codex Desktop。")
+
+        self.run(settings.restart_codex, done, "等待 Codex 退出（文件 → 退出）…退出后会自动重新打开。")
 
     def save(self):
-        (em, ee), (xm, xe) = self.rows["executor"], self.rows["expert"]
-        args = (em.get().strip(), effort_value(ee.get()), xm.get().strip(), effort_value(xe.get()))
-        follow = self.follow_var.get()
-
-        def work():
-            st = settings.status()
-            if st["follow_default"] != follow:
-                settings.set_enabled(st["enabled"], follow_default=follow)
-            return settings.set_roles(*args)
-
-        self.run(work, lambda st: (self.show(st), messagebox.showinfo("Codex Relay", "已保存。")), "正在保存…")
+        model, effort = self.model_box.get().strip(), effort_value(self.effort_box.get())
+        self.run(lambda: settings.set_expert(model, effort),
+                 lambda st: (self.show(st), messagebox.showinfo("Codex Relay", f"专家模型已保存：{model} / {effort_text(effort)}")),
+                 "正在保存…")
 
 
 def main():

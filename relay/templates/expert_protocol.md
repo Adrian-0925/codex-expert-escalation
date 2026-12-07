@@ -18,7 +18,7 @@ Rules:
    already explored, so check its findings rather than repeating its exploration.
 4. Run the listed verification commands (and any narrower ones you need) and report what they
    actually showed. Never claim a check passed that you did not run.
-5. Do not spawn sub-agents, do not call any `relay` tools, and do not commit, push or change
+5. Do not spawn sub-agents, do not call any `orchestrator` tools, and do not commit, push or change
    git history.
 6. If the problem cannot be solved without the user (missing access, contradictory
    requirements), stop and return `status: "blocked"` with the question in `open_questions`.

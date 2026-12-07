@@ -18,7 +18,7 @@ SCHEMA = Path(__file__).resolve().parent / "schemas" / "expert_result.schema.jso
 def build_command(codex: list[str], cfg, workspace: str, deliverable: str, last_msg: Path) -> list[str]:
     ex = cfg.expert
     sandbox = ex["sandbox_for_patch"] if deliverable == "patch" else ex["sandbox_for_advice"]
-    server = ex.get("mcp_server_name") or "relay"
+    server = ex.get("mcp_server_name") or "orchestrator"
     cmd = codex + [
         "exec", "--json",
         "-m", cfg.roles["expert_model"],
@@ -35,9 +35,9 @@ def build_command(codex: list[str], cfg, workspace: str, deliverable: str, last_
         # not fan out into more agents.
         # A bare `enabled=false` on an unconfigured server is an invalid table ("invalid
         # transport"), so a placeholder command is pinned too; it is never started.
-        "-c", f'mcp_servers.{server}.command="relay-disabled-for-expert"',
+        "-c", f'mcp_servers.{server}.command="orchestrator-disabled-for-expert"',
         "-c", f"mcp_servers.{server}.enabled=false",
-        # Installed as a Codex plugin, the plugin also brings the relay skill; switch the whole
+        # Installed as a Codex plugin, the plugin also brings the orchestrator skill; switch the whole
         # plugin off. Codex's -c parser wants this key unquoted (a quoted id is not matched).
         "-c", f"plugins.{running_plugin_id() or PLUGIN_ID}.enabled=false",
         "-c", "agents.enabled=false",

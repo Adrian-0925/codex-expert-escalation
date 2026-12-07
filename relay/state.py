@@ -90,4 +90,4 @@ class Store:
     def ensure_gitignore(self) -> None:
         gi = self.root / ".gitignore"
         if not gi.exists():
-            atomic_write(gi, "# Codex Relay working state; not part of the project.\n*\n")
+            atomic_write(gi, "# Codex Orchestrator working state; not part of the project.\n*\n")

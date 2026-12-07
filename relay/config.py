@@ -11,9 +11,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Plugin identity: .agents/plugins/marketplace.json names the marketplace, .codex-plugin/plugin.json
 # names the plugin. Codex refers to an installed plugin as "<plugin>@<marketplace>".
-PLUGIN_NAME = "relay"
-MARKETPLACE_NAME = "codex-relay"
+PLUGIN_NAME = "orchestrator"
+MARKETPLACE_NAME = "codex-orchestrator"
 PLUGIN_ID = f"{PLUGIN_NAME}@{MARKETPLACE_NAME}"
+# Names used before the rename to "orchestrator" (0.2.0 and earlier); install.ps1 migrates them.
+LEGACY_PLUGIN_IDS = ("relay@codex-relay",)
+LEGACY_MARKETPLACES = ("codex-relay",)
+LEGACY_SERVER_NAME = "relay"
 
 
 def codex_home() -> Path:
@@ -22,9 +26,14 @@ def codex_home() -> Path:
 
 
 def user_config_path() -> Path:
-    """Relay's user-level settings. Lives outside the code so a plugin update (which replaces
-    the installed copy under ~/.codex/plugins/cache) does not lose them."""
-    return codex_home() / "relay" / "relay.toml"
+    """Orchestrator's user-level settings. Lives outside the code so a plugin update (which
+    replaces the installed copy under ~/.codex/plugins/cache) does not lose them."""
+    return codex_home() / "orchestrator" / "orchestrator.toml"
+
+
+def legacy_config_paths() -> list[Path]:
+    """Where older versions kept the same settings: 0.2.0's user-level file, then the repo."""
+    return [codex_home() / "relay" / "relay.toml", REPO_ROOT / "config" / "relay.toml"]
 
 
 def running_plugin_id() -> str | None:
@@ -54,17 +63,17 @@ DEFAULTS: dict = {
     "expert": {
         # "exec": the MCP server runs `codex exec` for the expert (model/effort pinned by flags,
         #         exact token usage from the JSON event stream).
-        # "native": the Desktop thread spawns the custom agent `relay_expert` itself and reports
-        #         the result back with relay_handback.
+        # "native": the Desktop thread spawns the custom agent `orchestrator_expert` itself and reports
+        #         the result back with orchestrator_handback.
         "backend": "exec",
         # "auto" = newest Desktop-bundled codex.exe, then `codex` on PATH. Can be a list.
         "codex_command": "auto",
         "sandbox_for_patch": "workspace-write",
         "sandbox_for_advice": "read-only",
         "persist_sessions": False,
-        "native_agent_type": "relay_expert",
+        "native_agent_type": "orchestrator_expert",
         # Name under which this server is registered in config.toml; disabled for the expert.
-        "mcp_server_name": "relay",
+        "mcp_server_name": "orchestrator",
         "extra_args": [],
     },
     "context": {
@@ -111,9 +120,14 @@ def candidate_paths(workspace: str | None) -> list[Path]:
     if workspace:
         paths.append(Path(workspace) / ".relay" / "relay.toml")
     paths.append(user_config_path())
-    # Older installs kept it in the repo; still read so nothing changes until the next save.
-    paths.append(REPO_ROOT / "config" / "relay.toml")
+    # Older installs kept it elsewhere; still read so nothing changes until the next save.
+    paths.extend(legacy_config_paths())
     return paths
+
+
+# Values written by versions before the rename; they name things that no longer exist.
+_RENAMED = {"native_agent_type": {"relay_expert": "orchestrator_expert"},
+            "mcp_server_name": {LEGACY_SERVER_NAME: "orchestrator"}}
 
 
 def load(workspace: str | None = None) -> Config:
@@ -125,6 +139,8 @@ def load(workspace: str | None = None) -> Config:
                 data = _merge(DEFAULTS, tomllib.load(fh))
             source = str(p)
             break
+    for key, renames in _RENAMED.items():
+        data["expert"][key] = renames.get(data["expert"][key], data["expert"][key])
     return Config(
         roles=data["roles"],
         budget=data["budget"],

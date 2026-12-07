@@ -36,7 +36,7 @@ def app_server():
                      "supportedReasoningEfforts": [{"reasoningEffort": "high"}, {"reasoningEffort": "xhigh"}]},
                 ], "nextCursor": None}
             elif msg["method"] == "marketplace/add":
-                result = {"marketplaceName": "codex-relay", "installedRoot": msg["params"]["source"],
+                result = {"marketplaceName": "codex-orchestrator", "installedRoot": msg["params"]["source"],
                           "alreadyAdded": False}
             print(json.dumps({"id": msg["id"], "result": result}), flush=True)
         elif msg.get("method") == "account/rateLimits/read":

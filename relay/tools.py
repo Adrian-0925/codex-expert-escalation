@@ -38,7 +38,7 @@ def _ctx(args: dict):
 def _active(store: Store) -> dict:
     tid = store.active_task_id()
     if not tid:
-        raise ToolError("no active relay task in this workspace; call relay_start first")
+        raise ToolError("no active orchestrator task in this workspace; call orchestrator_start first")
     return store.load(tid)
 
 
@@ -81,7 +81,7 @@ def _clear_stale_in_flight(store: Store, state: dict) -> str | None:
     for e in state["escalations"]:
         if e["id"] == esc_id and e.get("status") in ("running", "approved"):
             if e.get("backend") == "native" and e.get("status") == "approved":
-                return None  # native expert runs in the Desktop thread; wait for relay_handback
+                return None  # native expert runs in the Desktop thread; wait for orchestrator_handback
             e["status"] = "interrupted"
             e["ended_at"] = now()
     state["in_flight"] = None
@@ -121,7 +121,7 @@ def _summary(state: dict, records: int = 8) -> dict:
 
 # --------------------------------------------------------------------------- tools
 
-def relay_start(args: dict) -> dict:
+def orchestrator_start(args: dict) -> dict:
     ws, store, cfg = _ctx(args)
     with workspace_lock(ws):
         active = store.active_task_id()
@@ -164,13 +164,13 @@ def relay_start(args: dict) -> dict:
                "rate_limits": rl}
         out["next"] = (f"Task started. This thread is the executor; it should be running "
                        f"{cfg.roles['executor_model']} (set in the Desktop model picker). Work the plan yourself. "
-                       "Record each verification with relay_record. Escalate only per the rules.")
+                       "Record each verification with orchestrator_record. Escalate only per the rules.")
         if _quota_blocked(rl):
             out["warning"] = "The ChatGPT plan reports its Codex rate limit as reached; expert runs will be refused until it resets."
         return out
 
 
-def relay_record(args: dict) -> dict:
+def orchestrator_record(args: dict) -> dict:
     ws, store, cfg = _ctx(args)
     kind = args.get("kind")
     outcome = args.get("outcome", "info")
@@ -206,7 +206,7 @@ def relay_record(args: dict) -> dict:
             if left > 0:
                 action = "escalate"
                 advice = (f"Step '{rec['step']}' has failed verification {st['failed_since_escalation']} times. "
-                          "Do not try another approach yourself: call relay_escalate with reason=repeated_failure.")
+                          "Do not try another approach yourself: call orchestrator_escalate with reason=repeated_failure.")
                 if st["escalations"]:
                     advice += " This step was already escalated once; include what changed since then."
             else:
@@ -241,7 +241,7 @@ def _validate_escalation(args: dict) -> dict:
             "notes": str(args.get("notes") or "")}
 
 
-def relay_escalate(args: dict) -> dict:
+def orchestrator_escalate(args: dict) -> dict:
     if os.environ.get("RELAY_ROLE") == "expert":
         raise ToolError("refused: the expert cannot escalate (no recursive escalation)")
     ws, store, cfg = _ctx(args)
@@ -299,12 +299,12 @@ def relay_escalate(args: dict) -> dict:
             return {
                 "status": "approved", "backend": "native", "escalation_id": esc_id,
                 "handoff_path": str(handoff_path),
-                "spawn": {"agent_type": cfg.expert.get("native_agent_type", "relay_expert"), "fork_turns": "none",
+                "spawn": {"agent_type": cfg.expert.get("native_agent_type", "orchestrator_expert"), "fork_turns": "none",
                           "message": f"Read the handoff file {handoff_path} and follow it exactly. "
                                      "Return only the JSON object it asks for."},
                 "action": "spawn_expert_then_handback",
                 "advice": "Spawn the expert with exactly these spawn settings, then wait for it. Do not edit files "
-                          "while it runs. When it finishes, call relay_handback with its JSON result.",
+                          "while it runs. When it finishes, call orchestrator_handback with its JSON result.",
             }
 
         # backend == exec: run the expert now; this thread waits, so there is one writer at a time.
@@ -317,7 +317,7 @@ def relay_escalate(args: dict) -> dict:
         key = _key(ws, esc_id)
         with _running_guard:
             _running.add(key)
-    # Run outside the lock so relay_status stays answerable during the run.
+    # Run outside the lock so orchestrator_status stays answerable during the run.
     try:
         codex = _codex(cfg)
         run = expert.run(codex, cfg, ws, handoff_text, req["deliverable"], task_dir / "experts", esc_id)
@@ -380,12 +380,12 @@ def _complete_escalation(store, state, esc, result, run: dict, rl_after, ws) -> 
     else:
         out["action"] = "continue_from_handback"
         out["advice"] = ("You are the executor again. Do not redo the expert's work. Run handback.verify_commands, "
-                         "record them with relay_record, then follow handback.next_steps. If any handback.replan_if "
+                         "record them with orchestrator_record, then follow handback.next_steps. If any handback.replan_if "
                          "sign appears, escalate (if budget remains) instead of improvising.")
     return out
 
 
-def relay_handback(args: dict) -> dict:
+def orchestrator_handback(args: dict) -> dict:
     """Native backend: record the result the Desktop-spawned expert returned."""
     ws, store, cfg = _ctx(args)
     esc_id = args.get("escalation_id")
@@ -410,16 +410,16 @@ def relay_handback(args: dict) -> dict:
         esc = next(e for e in state["escalations"] if e["id"] == esc_id)
         run = {"usage": None, "seconds": None, "result": raw if isinstance(raw, dict) else None}
         out = _complete_escalation(store, state, esc, run["result"], run, rl_after, ws)
-        out["usage_note"] = "Native sub-agent token usage is not visible to the relay server; see the Desktop thread."
+        out["usage_note"] = "Native sub-agent token usage is not visible to the orchestrator server; see the Desktop thread."
         return out
 
 
-def relay_status(args: dict) -> dict:
+def orchestrator_status(args: dict) -> dict:
     ws, store, cfg = _ctx(args)
     with workspace_lock(ws):
         tid = args.get("task_id") or store.active_task_id()
         if not tid:
-            return {"active": False, "message": "No active relay task in this workspace."}
+            return {"active": False, "message": "No active orchestrator task in this workspace."}
         state = store.load(tid)
         interrupted = _clear_stale_in_flight(store, state) if state["status"] == "active" else None
         out = {"active": state["status"] == "active", **_summary(state, records=15),
@@ -429,7 +429,7 @@ def relay_status(args: dict) -> dict:
         return out
 
 
-def relay_finish(args: dict) -> dict:
+def orchestrator_finish(args: dict) -> dict:
     ws, store, cfg = _ctx(args)
     outcome = args.get("outcome")
     if outcome not in ("completed", "partial", "abandoned"):
@@ -481,7 +481,7 @@ def _pct(rl, which="primary"):
 
 def render_report(state: dict) -> str:
     f = state.get("finish") or {}
-    lines = [f"# Relay task report {state['task_id']}", "",
+    lines = [f"# Orchestrator task report {state['task_id']}", "",
              f"- Outcome: **{f.get('outcome')}**", f"- Goal: {state['goal']}",
              f"- Executor model (intended, not enforced): {state['roles']['executor_model']} / "
              f"{state['roles'].get('executor_reasoning_effort')}",
@@ -515,10 +515,10 @@ def render_report(state: dict) -> str:
 
 
 TOOLS = {
-    "relay_start": relay_start,
-    "relay_record": relay_record,
-    "relay_escalate": relay_escalate,
-    "relay_handback": relay_handback,
-    "relay_status": relay_status,
-    "relay_finish": relay_finish,
+    "orchestrator_start": orchestrator_start,
+    "orchestrator_record": orchestrator_record,
+    "orchestrator_escalate": orchestrator_escalate,
+    "orchestrator_handback": orchestrator_handback,
+    "orchestrator_status": orchestrator_status,
+    "orchestrator_finish": orchestrator_finish,
 }

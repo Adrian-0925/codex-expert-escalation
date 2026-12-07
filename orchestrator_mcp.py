@@ -1,4 +1,4 @@
-"""Entry point registered in Codex config: `python relay_mcp.py` (stdio MCP server)."""
+"""Entry point registered in Codex config: `python orchestrator_mcp.py` (stdio MCP server)."""
 
 import os
 import sys

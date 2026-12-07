@@ -1,31 +1,38 @@
 <#
 .SYNOPSIS
-  Installs Codex Relay for Codex (Desktop and CLI share %USERPROFILE%\.codex\config.toml).
+  Installs Codex Orchestrator for Codex (Desktop and CLI share %USERPROFILE%\.codex\config.toml).
 
   Default: as a Codex plugin.
   - Backs up config.toml.
-  - Removes an older direct registration (see -Direct) if one is found, so Relay is not loaded twice.
-  - Adds this folder as the plugin marketplace "codex-relay" and installs the plugin "relay"
-    through Codex's own app-server API (marketplace/add, plugin/install). Codex copies the folder
-    into %USERPROFILE%\.codex\plugins\cache; run this script again after updating the folder.
+  - Removes an older direct registration (see -Direct) if one is found, so it is not loaded twice.
+  - Adds this folder as the plugin marketplace "codex-orchestrator" and installs the plugin
+    "orchestrator" through Codex's own app-server API (marketplace/add, plugin/install). Codex
+    copies the folder into %USERPROFILE%\.codex\plugins\cache; run this script again after
+    updating the folder.
   - The plugin starts its MCP server with `python` from PATH, so Python 3.11+ must be on PATH.
 
   -Direct: the older registration without the plugin system.
-  - Appends one [mcp_servers.relay] table and copies the skill to %USERPROFILE%\.codex\skills\relay.
+  - Appends one [mcp_servers.orchestrator] table and copies the skill to
+    %USERPROFILE%\.codex\skills\orchestrator.
   - Validates with `codex mcp list`; restores the backup automatically if Codex rejects the file.
 
   Both:
-  - Creates Relay's settings file %USERPROFILE%\.codex\relay\relay.toml if missing (from an older
-    config\relay.toml in this folder if there is one, else from the example).
-  - With -WithNativeAgent, also copies agents\relay_expert.toml to %USERPROFILE%\.codex\agents\.
-  - Creates "Codex Relay" shortcuts (Start menu and desktop) for the control panel; -NoShortcut skips.
+  - Creates the settings file %USERPROFILE%\.codex\orchestrator\orchestrator.toml if missing
+    (from an older relay.toml if there is one, else from the example).
+  - With -WithNativeAgent, also copies agents\orchestrator_expert.toml to %USERPROFILE%\.codex\agents\.
+  - Creates "Codex Orchestrator" shortcuts (Start menu and desktop) for the control panel;
+    -NoShortcut skips.
+
+  Versions up to 0.2.0 were called "relay". Their registrations (plugin relay@codex-relay,
+  [mcp_servers.relay], skills\relay, agents\relay_expert.toml, "Codex Relay" shortcuts) are
+  removed and replaced; backups are kept as for every other change.
 
   Restart Codex Desktop afterwards (File > Quit, then open it). Windows PowerShell 5.1 compatible:
     powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 #>
 param(
   [string]$Python = "",
-  [string]$ServerName = "relay",
+  [string]$ServerName = "orchestrator",
   [int]$ToolTimeoutSec = 3600,
   [switch]$Direct,
   [switch]$WithNativeAgent,
@@ -38,6 +45,7 @@ $CodexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USER
 $ConfigPath = Join-Path $CodexHome "config.toml"
 $Stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
+$Backup = "$ConfigPath.orchestrator-backup-$Stamp"
 
 function Find-Codex {
   $bins = Get-ChildItem (Join-Path $env:LOCALAPPDATA "OpenAI\Codex\bin") -Filter codex.exe -Recurse -ErrorAction SilentlyContinue |
@@ -46,6 +54,19 @@ function Find-Codex {
   $cmd = Get-Command codex -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
   return $null
+}
+
+function Invoke-Settings([string[]]$SettingsArgs) {
+  # Runs `python -m relay.settings ...` (the code package is still named relay) and returns its JSON.
+  Push-Location $Repo
+  try {
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $out = & $Python -X utf8 -m relay.settings @SettingsArgs 2>&1 | ForEach-Object { "$_" } | Out-String
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+  } finally { Pop-Location }
+  if ($code -ne 0) { throw "relay.settings $($SettingsArgs -join ' ') failed (config.toml backup: $Backup):`n$out" }
+  return ($out.Substring($out.IndexOf('{')) | ConvertFrom-Json)
 }
 
 $PathPython = (Get-Command python -ErrorAction SilentlyContinue).Source
@@ -69,15 +90,33 @@ Write-Host "Python:      $Python ($pyver)"
 Write-Host "Codex CLI:   $Codex"
 Write-Host "Mode:        $(if ($Direct) { 'direct' } else { 'plugin' })"
 if (-not (Test-Path $ConfigPath)) { throw "Codex config not found at $ConfigPath (start Codex once first)" }
+if (-not $DryRun) { Copy-Item $ConfigPath $Backup; Write-Host "Backed up config.toml to $Backup" }
+
+# 1. remove what would be loaded twice: an older direct registration (current or "relay" name),
+#    and in direct mode an installed plugin. The plugin step below also drops relay@codex-relay.
+#    Direct mode keeps its own current registration (step 2 leaves an existing table alone).
 $text = [IO.File]::ReadAllText($ConfigPath)
-$header = "[mcp_servers.$ServerName]"
+$staleNames = if ($Direct) { @("relay") } else { @($ServerName, "relay") | Select-Object -Unique }
+$hasDirect = $false
+foreach ($n in $staleNames) {
+  if ($text -match ('(?m)^\s*\[\s*mcp_servers\.' + [regex]::Escape($n) + '\s*\]')) { $hasDirect = $true }
+  if (Test-Path (Join-Path $CodexHome "skills\$n")) { $hasDirect = $true }
+}
+if ($hasDirect) {
+  Write-Host "Found an older direct registration ($($staleNames -join ', ')); removing it."
+  $unArgs = @{ ServerNames = $staleNames; OnlyDirect = $true }
+  if ($DryRun) { $unArgs.DryRun = $true }
+  & (Join-Path $PSScriptRoot "uninstall.ps1") @unArgs
+}
 
 if ($Direct) {
-  # 1. config.toml: append the MCP server table
+  # 2. config.toml: append the MCP server table
+  $text = [IO.File]::ReadAllText($ConfigPath)
+  $header = "[mcp_servers.$ServerName]"
   if ($text -match [regex]::Escape($header)) {
     Write-Host "config.toml already has $header - left unchanged."
   } else {
-    $entry = Join-Path $Repo "relay_mcp.py"
+    $entry = Join-Path $Repo "orchestrator_mcp.py"
     if ($Python.Contains("'") -or $entry.Contains("'")) { throw "Paths containing ' are not supported" }
     $block = @"
 
@@ -87,21 +126,19 @@ args = ['-X', 'utf8', '$entry']
 startup_timeout_sec = 20
 tool_timeout_sec = $ToolTimeoutSec
 "@
-    $backup = "$ConfigPath.relay-backup-$Stamp"
     if ($DryRun) {
-      Write-Host "[dry-run] would back up to $backup and append:"; Write-Host $block
+      Write-Host "[dry-run] would append:"; Write-Host $block
     } else {
-      Copy-Item $ConfigPath $backup
       $sep = if ($text.EndsWith("`n")) { "`n" } else { "`n`n" }
       [IO.File]::AppendAllText($ConfigPath, $sep + $block.TrimStart("`r", "`n") + "`n", $Utf8)
-      Write-Host "Appended $header to config.toml (backup: $backup)"
+      Write-Host "Appended $header to config.toml"
       if ($Codex) {
         # PowerShell 5.1 turns native stderr into error records; don't let warnings abort the install.
         $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
         $list = & $Codex mcp list 2>&1 | ForEach-Object { "$_" } | Out-String
         $ErrorActionPreference = $prevEap
         if ($LASTEXITCODE -ne 0 -or $list -match "Error loading config") {
-          Copy-Item $backup $ConfigPath -Force
+          Copy-Item $Backup $ConfigPath -Force
           throw "Codex rejected the new config; restored the backup. Output:`n$list"
         }
         $line = ($list -split "`n" | Where-Object { $_ -match "^\s*$ServerName\s" }) -join "`n"
@@ -110,9 +147,9 @@ tool_timeout_sec = $ToolTimeoutSec
     }
   }
 
-  # 2. skill
-  $SkillSrc = Join-Path $Repo "skill\relay"
-  $SkillDst = Join-Path $CodexHome "skills\relay"
+  # 3. skill
+  $SkillSrc = Join-Path $Repo "skill\orchestrator"
+  $SkillDst = Join-Path $CodexHome "skills\$ServerName"
   if ($DryRun) { Write-Host "[dry-run] would copy $SkillSrc -> $SkillDst" } else {
     if (Test-Path $SkillDst) { Move-Item $SkillDst "$SkillDst.bak-$Stamp"; Write-Host "Backed up existing skill to $SkillDst.bak-$Stamp" }
     New-Item -ItemType Directory -Force (Split-Path $SkillDst) | Out-Null
@@ -120,71 +157,65 @@ tool_timeout_sec = $ToolTimeoutSec
     Write-Host "Installed skill: $SkillDst"
   }
 } else {
-  # 1. an older direct registration would load a second relay server and skill
-  $hasDirect = ($text -match ('(?m)^\s*\[\s*mcp_servers\.' + [regex]::Escape($ServerName) + '\s*\]')) -or
-               (Test-Path (Join-Path $CodexHome "skills\relay"))
-  if ($hasDirect) {
-    Write-Host "Found an older direct registration; removing it (backed up first)."
-    $unArgs = @{ ServerName = $ServerName; OnlyDirect = $true }
-    if ($DryRun) { $unArgs.DryRun = $true }
-    & (Join-Path $PSScriptRoot "uninstall.ps1") @unArgs
-  }
-
-  # 2. marketplace + plugin through Codex's own API
+  # 2. marketplace + plugin through Codex's own API (also uninstalls relay@codex-relay)
   if ($DryRun) {
-    Write-Host "[dry-run] would back up config.toml and run: $Python -X utf8 -m relay.settings install-plugin `"$Repo`""
+    Write-Host "[dry-run] would run: $Python -X utf8 -m relay.settings install-plugin `"$Repo`""
   } else {
-    Copy-Item $ConfigPath "$ConfigPath.relay-backup-$Stamp"
-    Write-Host "Backed up config.toml to $ConfigPath.relay-backup-$Stamp"
-    Push-Location $Repo
-    try {
-      $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-      $out = & $Python -X utf8 -m relay.settings install-plugin $Repo 2>&1 | ForEach-Object { "$_" } | Out-String
-      $code = $LASTEXITCODE
-      $ErrorActionPreference = $prevEap
-    } finally { Pop-Location }
-    if ($code -ne 0) { throw "Plugin install failed (config.toml backup: $ConfigPath.relay-backup-$Stamp):`n$out" }
-    $st = $out.Substring($out.IndexOf('{')) | ConvertFrom-Json
+    $st = Invoke-Settings @("install-plugin", $Repo)
     Write-Host "Installed plugin $($st.plugin_id) (enabled: $($st.enabled))"
+    if ($st.legacy) { Write-Host "Still present from the relay version: $($st.legacy -join ', ')" }
   }
 }
 
-# 3. optional native expert agent
-if ($WithNativeAgent) {
-  $AgentDst = Join-Path $CodexHome "agents\relay_expert.toml"
-  if ($DryRun) { Write-Host "[dry-run] would copy relay_expert.toml -> $AgentDst" } else {
+# 4. native expert agent (also replaces the relay-era agent if one is installed)
+$OldAgent = Join-Path $CodexHome "agents\relay_expert.toml"
+if ($WithNativeAgent -or (Test-Path $OldAgent)) {
+  $AgentDst = Join-Path $CodexHome "agents\orchestrator_expert.toml"
+  if ($DryRun) { Write-Host "[dry-run] would copy orchestrator_expert.toml -> $AgentDst" } else {
     New-Item -ItemType Directory -Force (Split-Path $AgentDst) | Out-Null
     if (Test-Path $AgentDst) { Copy-Item $AgentDst "$AgentDst.bak-$Stamp" }
-    Copy-Item (Join-Path $Repo "agents\relay_expert.toml") $AgentDst -Force
+    Copy-Item (Join-Path $Repo "agents\orchestrator_expert.toml") $AgentDst -Force
     Write-Host "Installed custom agent: $AgentDst"
+    if (Test-Path $OldAgent) {
+      Move-Item $OldAgent "$OldAgent.bak-$Stamp"
+      Write-Host "Moved the relay-era agent aside: $OldAgent.bak-$Stamp"
+    }
   }
 }
 
-# 4. Relay's own settings (outside the plugin copy, so updates keep them)
-if ($DryRun) { Write-Host "[dry-run] would create $CodexHome\relay\relay.toml if missing" } else {
-  Push-Location $Repo
-  try { $cfg = (& $Python -X utf8 -m relay.settings init-config | Out-String | ConvertFrom-Json).config_path } finally { Pop-Location }
-  Write-Host "Relay settings: $cfg (check the model names in it)"
+# 5. own settings (outside the plugin copy, so updates keep them)
+if ($DryRun) { Write-Host "[dry-run] would create $CodexHome\orchestrator\orchestrator.toml if missing" } else {
+  $cfg = (Invoke-Settings @("init-config")).config_path
+  Write-Host "Settings: $cfg (check the model names in it)"
+  if (-not $WithNativeAgent -and (Test-Path (Join-Path $CodexHome "agents\orchestrator_expert.toml"))) {
+    # keep the agent's model in step with the settings file
+    $roles = (Invoke-Settings @("status")).roles
+    Invoke-Settings @("set-expert", $roles.expert_model, $roles.expert_reasoning_effort) | Out-Null
+  }
 }
 
-# 5. control panel shortcuts (switch + expert model)
+# 6. control panel shortcuts (switch + expert model); the relay-era ones are removed
+$LinkDirs = @([Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("Desktop"))
+foreach ($d in $LinkDirs) {
+  $old = Join-Path $d "Codex Relay.lnk"
+  if (Test-Path $old) {
+    if ($DryRun) { Write-Host "[dry-run] would remove $old" } else { Remove-Item $old -Force; Write-Host "Removed old shortcut $old" }
+  }
+}
 if (-not $NoShortcut) {
   $Pythonw = Join-Path (Split-Path $Python) "pythonw.exe"
   if (-not (Test-Path $Pythonw)) { $Pythonw = $Python }
-  $Panel = Join-Path $Repo "relay_panel.pyw"
-  $Links = @(
-    (Join-Path ([Environment]::GetFolderPath("Programs")) "Codex Relay.lnk"),
-    (Join-Path ([Environment]::GetFolderPath("Desktop")) "Codex Relay.lnk")
-  )
-  foreach ($lnk in $Links) {
+  $Panel = Join-Path $Repo "orchestrator_panel.pyw"
+  foreach ($d in $LinkDirs) {
+    $lnk = Join-Path $d "Codex Orchestrator.lnk"
     if ($DryRun) { Write-Host "[dry-run] would create shortcut $lnk"; continue }
     $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
     $sc.TargetPath = $Pythonw
     $sc.Arguments = '"' + $Panel + '"'
     $sc.WorkingDirectory = $Repo
-    $sc.Description = "Codex Relay switch and expert model"
+    $sc.Description = "Codex Orchestrator switch and expert model"
     $sc.Save()
     Write-Host "Shortcut: $lnk"
   }
 }
-Write-Host "Done. Restart Codex Desktop (File > Quit, then open it) so it picks up Relay."
+Write-Host "Done. Restart Codex Desktop (File > Quit, then open it) so it picks up Orchestrator."

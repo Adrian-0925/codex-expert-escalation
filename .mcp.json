@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "relay": {
+    "orchestrator": {
       "command": "python",
-      "args": ["-X", "utf8", "./relay_mcp.py"],
+      "args": ["-X", "utf8", "./orchestrator_mcp.py"],
       "cwd": ".",
       "env_vars": ["CODEX_HOME", "LOCALAPPDATA", "USERPROFILE", "HOME", "PATH"],
       "startup_timeout_sec": 20,

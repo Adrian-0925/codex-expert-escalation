@@ -1,9 +1,9 @@
-"""Codex Relay control panel: the on/off switch and the expert model. Run with pythonw (no console).
+"""Codex Orchestrator control panel: the on/off switch and the expert model. Run with pythonw (no console).
 
 Codex Desktop reads the switch when it starts, so switching here takes effect after a restart
-(when Relay is installed as a plugin, Codex's own Settings > Plugins toggle is the direct way); the
+(when Orchestrator is installed as a plugin, Codex's own Settings > Plugins toggle is the direct way); the
 "重启 Codex" button waits for Desktop to be quit and opens it again. The expert model applies to
-relay tasks started after it is saved. The executor model is picked in Codex's own model picker.
+orchestrator tasks started after it is saved. The executor model is picked in Codex's own model picker.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ class Panel:
         self.models: list[dict] = []
         self.results: queue.Queue = queue.Queue()
         self.root.after(100, self.poll)
-        root.title("Codex Relay")
+        root.title("Codex Orchestrator")
         root.resizable(False, False)
         try:
             root.tk.call("tk", "scaling", root.winfo_fpixels("1i") / 72.0)
@@ -94,7 +94,7 @@ class Panel:
     def finish(self, done, result, error):
         if error is not None:
             self.note_var.set("")
-            messagebox.showerror("Codex Relay", f"{type(error).__name__}: {error}")
+            messagebox.showerror("Codex Orchestrator", f"{type(error).__name__}: {error}")
             self.show(settings.status())
             return
         done(result)
@@ -137,24 +137,26 @@ class Panel:
 
     def show(self, st):
         if not st["installed"]:
-            self.state_var.set("Relay：未安装")
+            self.state_var.set("Orchestrator：未安装")
             self.toggle_btn.configure(text="先运行 install.ps1", state="disabled")
         else:
             on = st["enabled"]
-            self.state_var.set("Relay：已开启" if on else "Relay：已关闭")
-            self.toggle_btn.configure(text="关闭 Relay" if on else "开启 Relay", state="normal")
+            self.state_var.set("Orchestrator：已开启" if on else "Orchestrator：已关闭")
+            self.toggle_btn.configure(text="关闭 Orchestrator" if on else "开启 Orchestrator", state="normal")
         self.save_btn.configure(state="normal")
         self.restart_btn.configure(state="normal")
         lines = []
         if st.get("mode") in ("plugin", "both"):
-            lines.append("Relay 以 Codex 插件形式安装：推荐直接在 Codex「设置 → Plugins」里开关，即时生效。")
+            lines.append("Orchestrator 以 Codex 插件形式安装：推荐直接在 Codex「设置 → Plugins」里开关，即时生效。")
         if st.get("mode") == "both":
             lines.append("注意：同时还有旧的直接注册，会重复加载。请重新运行 install.ps1 清理。")
+        if st.get("legacy"):
+            lines.append("注意：还留着改名前的旧版 relay 注册，请重新运行 install.ps1 清理。")
         lines += [
             "这里的开关要在 Codex Desktop 重启后才生效（点右边「重启 Codex」）。",
-            "专家模型保存后，对之后新开始的 relay 任务生效，不用重启。",
+            "专家模型保存后，对之后新开始的 orchestrator 任务生效，不用重启。",
             "执行模型就是 Codex 对话右下角选的模型，在 Codex 里直接换。",
-            "使用：在 Codex 的 Work 输入框输入 $relay，从补全里选 Relay，再写任务。",
+            "使用：在 Codex 的 Work 输入框输入 $orchestrator，从补全里选 Orchestrator，再写任务。",
             "设置文件：" + st.get("config_path", ""),
         ]
         self.note_var.set("\n".join(lines))
@@ -167,7 +169,7 @@ class Panel:
         def done(st):
             self.show(st)
             if messagebox.askyesno(
-                    "Codex Relay",
+                    "Codex Orchestrator",
                     ("已开启" if on else "已关闭") + "，重启 Codex 后生效。现在重启吗？\n\n"
                     "选「是」后，请在 Codex 里点「文件 → 退出」（File → Quit）；它退出后这里会自动重新打开。\n"
                     "正在运行的对话会被中断，对话记录不会丢失。"):
@@ -177,7 +179,7 @@ class Panel:
 
     def restart(self, confirmed: bool = False):
         if not confirmed and not messagebox.askokcancel(
-                "Codex Relay",
+                "Codex Orchestrator",
                 "点「确定」后，请在 Codex 里点「文件 → 退出」（英文界面是 File → Quit；只关窗口不算退出）。\n"
                 "Codex 退出后，这里会自动重新打开它，设置随之生效（最多等 3 分钟）。\n\n"
                 "正在运行的对话会被中断，对话记录不会丢失。"):
@@ -186,16 +188,16 @@ class Panel:
         def done(res):
             self.show(settings.status())
             if res == "STILL_RUNNING":
-                messagebox.showwarning("Codex Relay", "3 分钟内没有等到 Codex 退出，已停止等待。退出 Codex 后可以再点一次「重启 Codex」。")
+                messagebox.showwarning("Codex Orchestrator", "3 分钟内没有等到 Codex 退出，已停止等待。退出 Codex 后可以再点一次「重启 Codex」。")
             elif res == "NOT_INSTALLED":
-                messagebox.showwarning("Codex Relay", "没有找到 Codex Desktop。")
+                messagebox.showwarning("Codex Orchestrator", "没有找到 Codex Desktop。")
 
         self.run(settings.restart_codex, done, "等待 Codex 退出（文件 → 退出）…退出后会自动重新打开。")
 
     def save(self):
         model, effort = self.model_box.get().strip(), effort_value(self.effort_box.get())
         self.run(lambda: settings.set_expert(model, effort),
-                 lambda st: (self.show(st), messagebox.showinfo("Codex Relay", f"专家模型已保存：{model} / {effort_text(effort)}")),
+                 lambda st: (self.show(st), messagebox.showinfo("Codex Orchestrator", f"专家模型已保存：{model} / {effort_text(effort)}")),
                  "正在保存…")
 
 

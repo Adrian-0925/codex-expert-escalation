@@ -1,11 +1,11 @@
 {
-  "name": "codex-relay",
+  "name": "codex-orchestrator",
   "interface": {
-    "displayName": "Codex Relay"
+    "displayName": "Codex Orchestrator"
   },
   "plugins": [
     {
-      "name": "relay",
+      "name": "orchestrator",
       "source": {
         "source": "local",
         "path": "./"

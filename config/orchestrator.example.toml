@@ -1,4 +1,4 @@
-# Codex Relay configuration. Copy to config/relay.toml (git-ignored) or to
+# Codex Orchestrator configuration. Copy to %USERPROFILE%/.codex/orchestrator/orchestrator.toml or to
 # <project>/.relay/relay.toml for a per-project override. RELAY_CONFIG=<path> wins over both.
 # Check model names and efforts against your own account first:
 #   codex debug models     (or the Desktop model picker)
@@ -23,8 +23,8 @@ codex_command = "auto"                # "auto" = newest Desktop-bundled codex.ex
 sandbox_for_patch = "workspace-write"
 sandbox_for_advice = "read-only"
 persist_sessions = false              # true keeps the expert's session in Codex history
-native_agent_type = "relay_expert"
-mcp_server_name = "relay"             # must match the name used in config.toml
+native_agent_type = "orchestrator_expert"
+mcp_server_name = "orchestrator"          # must match the name used in config.toml
 extra_args = []
 
 [context]

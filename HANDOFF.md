@@ -1,4 +1,8 @@
-# HANDOFF — Codex Relay（2026-12-07）
+# HANDOFF — Codex Orchestrator（2026-12-07）
+
+> 0.3.0 起项目改名为 Codex Orchestrator（所有者要求）：插件 `orchestrator@codex-orchestrator`、`$orchestrator`、
+> `orchestrator_*` 工具、`orchestrator_expert` agent。代码包 `relay/`、项目记录目录 `.relay/`、GitHub 仓库名
+> `codex-relay` 暂未改。下文第 5 节及以前的验收记录保留当时的旧名字。
 
 给下一位审查/协作者。结论先行：**第一阶段已在真实 Codex Desktop 中通过最小验收**（一次人为触发的升级，
 执行 → 专家 → 续接 → 结束全链路），基线见 [docs/acceptance-baseline.md](docs/acceptance-baseline.md)。
@@ -25,11 +29,12 @@
 
 | 文件 | 改动 | 恢复 |
 |---|---|---|
-| `%USERPROFILE%\.codex\config.toml` | 2026-12-07 改为插件安装：删掉了 `[mcp_servers.relay]`，新增 `[plugins."relay@codex-relay"]` 和 `[marketplaces.codex-relay]`，其余未动（已用 diff 确认） | 插件安装前的备份 `config.toml.relay-uninstall-backup-20261207-125856`；最初安装前的备份 `config.toml.relay-backup-20261207-082703`；或运行 `scripts\uninstall.ps1` |
-| `%USERPROFILE%\.codex\plugins\cache\codex-relay\` | Codex 通过 `plugin/install` 写入的插件复制件 | uninstall（`plugin/uninstall`）删除 |
-| `%USERPROFILE%\.codex\relay\relay.toml` | 新增，复制自原 `config\relay.toml` | 手动删除 |
+| `%USERPROFILE%\.codex\config.toml` | 现状：只有 `[plugins."orchestrator@codex-orchestrator"]` 和 `[marketplaces.codex-orchestrator]` 两项属于本项目，其余未动（每一步都用 diff 确认）。经过：第一阶段追加 `[mcp_servers.relay]` → 改为插件 `relay@codex-relay` → 改名为现在的插件 | 改名前的备份 `config.toml.orchestrator-backup-20261207-131626`；改插件前 `config.toml.relay-uninstall-backup-20261207-125856`；最初安装前 `config.toml.relay-backup-20261207-082703`；或运行 `scripts\uninstall.ps1` |
+| `%USERPROFILE%\.codex\plugins\cache\codex-orchestrator\` | Codex 通过 `plugin/install` 写入的插件复制件（旧的 `codex-relay` 已由 `plugin/uninstall` 删除） | uninstall 删除 |
+| `%USERPROFILE%\.codex\orchestrator\orchestrator.toml` | 新增，复制自 `%USERPROFILE%\.codex\relay\relay.toml`（后者是 0.2.0 时从原 `config\relay.toml` 复制的，仍保留） | 手动删除 |
 | `%USERPROFILE%\.codex\skills\relay\` | 第一阶段新增；改为插件后已删除（插件自带 skill） | — |
-| `%USERPROFILE%\.codex\agents\relay_expert.toml` | 新增（之前不存在） | uninstall 删除 |
+| `%USERPROFILE%\.codex\agents\orchestrator_expert.toml` | 新增；旧的 `relay_expert.toml` 改名为 `relay_expert.toml.bak-20261207-131626` 保留 | uninstall 删除 |
+| 开始菜单 / 桌面快捷方式 | 「Codex Orchestrator」；旧的「Codex Relay」已删除 | uninstall 删除 |
 
 未改动：`hooks.json`（用量 hook 只提供工具，未安装）、原有 6 个自定义 agent、已停用的 `codex-orchestrate` skill、
 `AGENTS.md`、Desktop 安装目录与任何数据库。
@@ -48,6 +53,7 @@
 - 额度已满时不启动专家、不扣预算；同模型同档位退化为单模型
 - 安装/卸载脚本（备份、校验、失败自动还原）、演示任务与准备脚本
 - 打包成 Codex 插件（0.2.0）：仓库根目录即插件和插件源 `codex-relay`；`install.ps1` 默认按插件安装，并迁移旧的直接注册；设置移到 `~/.codex/relay/relay.toml`；专家进程用 `-c plugins.relay@codex-relay.enabled=false` 关掉插件。Desktop 实测：「设置 → Plugins」里出现 Codex Relay，开关即时生效（`$relay` 补全随之出现或消失），插件的 MCP 服务能加载 6 个工具
+- 改名为 Codex Orchestrator（0.3.0）：`install.ps1` 自动迁移 0.2.0 的安装（卸载旧插件和插件源、换 agent、换快捷方式、复制设置）；旧设置文件里的旧名字在读取时自动换新。Desktop 实测：重启后 Plugins 里是「Codex Orchestrator · codex-orchestrator」，没有残留的 Codex Relay；`$orch` 补全出现「Orchestrator … From Orchestrator」一条；插件 MCP 服务加载 6 个 `orchestrator_*` 工具。改名后的开关即时生效没有重测（机制不变，0.2.0 时测过）
 
 ## 5. 实际执行过的验证与结果
 

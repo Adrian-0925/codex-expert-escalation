@@ -1,4 +1,4 @@
-"""Tiny demo package used to validate the relay workflow. Both functions start unimplemented."""
+"""Tiny demo package used to validate the orchestrator workflow. Both functions start unimplemented."""
 
 from __future__ import annotations
 

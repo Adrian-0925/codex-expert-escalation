@@ -13,8 +13,8 @@ from .tools import DELIVERABLES, REASONS, TOOLS, ToolError
 PROTOCOL_VERSION = "2025-06-18"
 
 INSTRUCTIONS = (
-    "Codex Relay keeps a task ledger and hands one hard sub-problem at a time to a stronger expert model. "
-    "Use these tools only when the `relay` skill is active or the user asks for relay mode. "
+    "Codex Orchestrator keeps a task ledger and hands one hard sub-problem at a time to a stronger expert model. "
+    "Use these tools only when the `orchestrator` skill is active or the user asks for orchestrator mode. "
     "Always pass `workspace` as the absolute path of the project root."
 )
 
@@ -22,8 +22,8 @@ WS = {"type": "string", "description": "Absolute path of the project root (the t
 STRS = {"type": "array", "items": {"type": "string"}}
 
 SCHEMAS = {
-    "relay_start": {
-        "description": "Start (or resume) a relay task in this workspace. Returns the roles, budgets and, when "
+    "orchestrator_start": {
+        "description": "Start (or resume) a orchestrator task in this workspace. Returns the roles, budgets and, when "
                        "resuming, the saved plan, records and escalations.",
         "properties": {
             "workspace": WS,
@@ -35,7 +35,7 @@ SCHEMAS = {
         },
         "required": ["workspace", "goal", "acceptance_criteria"],
     },
-    "relay_record": {
+    "orchestrator_record": {
         "description": "Record an attempt, a verification result, a note or a finished step. Returns the next "
                        "action: continue, escalate, or stop_and_report.",
         "properties": {
@@ -49,7 +49,7 @@ SCHEMAS = {
         },
         "required": ["workspace", "step", "kind", "outcome", "summary"],
     },
-    "relay_escalate": {
+    "orchestrator_escalate": {
         "description": "Hand ONE specific sub-problem to the expert model with a structured handoff. With the exec "
                        "backend this call blocks until the expert finishes and returns its result; do not edit files "
                        "meanwhile. With the native backend it returns spawn settings instead.",
@@ -69,8 +69,8 @@ SCHEMAS = {
         },
         "required": ["workspace", "reason", "step", "question", "deliverable", "failed_attempts", "blockers"],
     },
-    "relay_handback": {
-        "description": "Native backend only: record the JSON result returned by the relay_expert sub-agent.",
+    "orchestrator_handback": {
+        "description": "Native backend only: record the JSON result returned by the orchestrator_expert sub-agent.",
         "properties": {
             "workspace": WS,
             "escalation_id": {"type": "string"},
@@ -78,13 +78,13 @@ SCHEMAS = {
         },
         "required": ["workspace", "escalation_id", "expert_result"],
     },
-    "relay_status": {
+    "orchestrator_status": {
         "description": "Show the active (or a given) task: plan, step stats, recent records, escalations, budget. "
                        "Use it to resume after an interruption.",
         "properties": {"workspace": WS, "task_id": {"type": "string"}},
         "required": ["workspace"],
     },
-    "relay_finish": {
+    "orchestrator_finish": {
         "description": "Close the task after checking the acceptance criteria. Writes REPORT.md with usage.",
         "properties": {
             "workspace": WS,
@@ -131,7 +131,7 @@ class Server:
                 self.send({"id": mid, "result": {
                     "protocolVersion": client_ver,
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "codex-relay", "version": __version__},
+                    "serverInfo": {"name": "codex-orchestrator", "version": __version__},
                     "instructions": INSTRUCTIONS}})
             elif method == "ping":
                 self.send({"id": mid, "result": {}})
@@ -159,11 +159,11 @@ class Server:
             text = json.dumps(result, ensure_ascii=False, indent=1)
             self.send({"id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": False}})
         except (ToolError, ValueError) as exc:
-            self.send({"id": mid, "result": {"content": [{"type": "text", "text": f"relay error: {exc}"}],
+            self.send({"id": mid, "result": {"content": [{"type": "text", "text": f"orchestrator error: {exc}"}],
                                              "isError": True}})
         except Exception as exc:  # noqa: BLE001
             sys.stderr.write(traceback.format_exc())
-            self.send({"id": mid, "result": {"content": [{"type": "text", "text": f"relay internal error: {exc}"}],
+            self.send({"id": mid, "result": {"content": [{"type": "text", "text": f"orchestrator internal error: {exc}"}],
                                              "isError": True}})
 
     def serve(self) -> None:

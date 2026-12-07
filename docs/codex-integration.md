@@ -1,5 +1,9 @@
 # Codex Desktop 接入：环境、能力核实与路线选择
 
+> 本文写于项目改名之前，保留当时的名字：文中的 `relay` 服务、`relay_*` 工具、`$relay`、`relay_expert`、
+> `~/.codex/skills/relay`，从 0.3.0 起分别叫 `orchestrator` 服务、`orchestrator_*`、`$orchestrator`、
+> `orchestrator_expert`，并改由插件 `orchestrator@codex-orchestrator` 提供。
+
 核实日期：2026-12-07。证据等级同 [research-antigravity.md](research-antigravity.md)：【文档】【实测】【推断】【未验证】。
 "实测"凡未特别说明，都是**不调用模型**的本机检查（配置加载、离线渲染模型可见的提示输入、协议握手）。
 

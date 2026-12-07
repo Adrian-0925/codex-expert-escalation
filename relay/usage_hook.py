@@ -1,8 +1,8 @@
-"""Optional Codex `PostModelRequest` hook: logs per-request token usage while a relay task is active.
+"""Optional Codex `PostModelRequest` hook: logs per-request token usage while a orchestrator task is active.
 
 Codex runs it with the hook payload as JSON on stdin. It writes one line to
 <cwd>/.relay/usage-hook.jsonl only when <cwd>/.relay/active exists, so threads that are not in
-relay mode are never logged. It prints nothing and always exits 0, so it cannot block Codex.
+orchestrator mode are never logged. It prints nothing and always exits 0, so it cannot block Codex.
 The payload's field names come from the Codex hooks documentation and are read defensively.
 """
 

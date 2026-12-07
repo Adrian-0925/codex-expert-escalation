@@ -39,7 +39,7 @@ def resolve_command(setting) -> list[str]:
     found = shutil.which("codex")
     if found:
         return [found]
-    raise FileNotFoundError("codex binary not found; set expert.codex_command in relay.toml")
+    raise FileNotFoundError("codex binary not found; set expert.codex_command in orchestrator.toml")
 
 
 def version(cmd: list[str]) -> str:
@@ -123,7 +123,7 @@ class AppServer:
             return msg.get("result") or {}
 
     def __enter__(self):
-        self.request("initialize", {"clientInfo": {"name": "codex-relay", "version": "0.1.0"}})
+        self.request("initialize", {"clientInfo": {"name": "codex-orchestrator", "version": "0.3.0"}})
         self._send({"method": "initialized"})
         return self
 

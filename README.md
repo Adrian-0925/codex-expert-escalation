@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 
 先核对设置文件里的模型名（`codex debug models` 或 Desktop 模型选择器里能看到的名字），然后**完全退出并重新打开 Codex Desktop**（「文件 → 退出」）。
 
-也可以不用脚本，在 Codex 里手动安装：「设置 → Plugins → Add」添加插件源（本目录，或 `https://github.com/Adrian-0925/codex-relay.git`），然后安装 Codex Orchestrator。这样不会创建设置文件和快捷方式，专家模型按内置默认值；手动添加插件源这条路径本项目还没有实测。
+也可以不用脚本，在 Codex 里手动安装：「设置 → Plugins → Add」添加插件源（本目录，或 `https://github.com/Adrian-0925/codex-relay.git`），然后安装 Codex Orchestrator。这样不会创建设置文件和快捷方式，专家模型按内置默认值。从 GitHub 地址安装已实测（2026-12-07，在一个临时的 Codex 配置目录里）：通过 Codex 的 `marketplace/add` 和 `plugin/install` 接口添加上面的 git 地址后，插件源名为 `codex-orchestrator`，装上 `orchestrator@codex-orchestrator` 0.3.0，插件服务加载 6 个工具。Desktop 设置里「Add」按钮本身还没有逐步点过。
 
 旧的直接注册方式（不经过插件系统，只追加 `[mcp_servers.orchestrator]` 并复制 skill）还保留，加 `-Direct` 使用。
 

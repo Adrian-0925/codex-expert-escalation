@@ -1,15 +1,21 @@
-"""Relay on/off switch and the expert model, used by the control panel (relay_panel.pyw).
+"""Relay on/off switch, plugin install and the expert model, used by the control panel
+(relay_panel.pyw) and scripts/install.ps1.
 
 Codex's own config file is never edited as text here: every change to it goes through the
-documented `codex app-server` requests `config/batchWrite` and `skills/config/write`, the same
-writer Codex Desktop uses. Only Relay's own files (config/relay.toml and the optional
+documented `codex app-server` requests (`config/batchWrite`, `skills/config/write`,
+`marketplace/add`, `plugin/install`, `plugin/uninstall`, `marketplace/remove`), the same
+writer Codex Desktop uses. Only Relay's own files (its relay.toml and the optional
 relay_expert agent) are edited directly.
 
-What the switch does:
-  on  -> mcp_servers.<name>.enabled = true, relay skill enabled
-  off -> mcp_servers.<name>.enabled = false, relay skill disabled (hidden from `$` completion)
-Codex Desktop reads both when it starts, so a change takes effect after Desktop is restarted
-(verified on Desktop 26.1201.5006.0).
+Relay is registered in one of two ways:
+  plugin (default) -> [plugins."relay@codex-relay"]; the plugin brings the MCP server and skill.
+                      Its switch is also in Codex Settings > Plugins.
+  direct (older)   -> [mcp_servers.relay] plus a copy of the skill in ~/.codex/skills/relay.
+What the switch here does:
+  plugin -> plugins."relay@codex-relay".enabled = on
+  direct -> mcp_servers.<name>.enabled = on, relay skill enabled/disabled
+A running Codex Desktop does not see changes written by another process; they take effect
+after Desktop is restarted (verified on Desktop 26.1201.5006.0).
 
 The executor model is not set here: it is whatever model the Codex thread runs, chosen in
 Desktop's own model picker (Desktop remembers that choice itself; config.toml's `model` did not
@@ -26,18 +32,19 @@ import tomllib
 from pathlib import Path
 
 from . import codex_cli
-from .config import REPO_ROOT, load
+from .config import MARKETPLACE_NAME, PLUGIN_ID, PLUGIN_NAME, REPO_ROOT, codex_home, load, user_config_path
 
 EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"]
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$")
 
-RELAY_TOML = REPO_ROOT / "config" / "relay.toml"
+# Where set_expert writes; None = the user-level file (~/.codex/relay/relay.toml). Tests override.
+RELAY_TOML: Path | None = None
+LEGACY_TOML = REPO_ROOT / "config" / "relay.toml"
 EXAMPLE_TOML = REPO_ROOT / "config" / "relay.example.toml"
 
 
-def codex_home() -> Path:
-    env = os.environ.get("CODEX_HOME")
-    return Path(env) if env else Path.home() / ".codex"
+def relay_toml() -> Path:
+    return RELAY_TOML or user_config_path()
 
 
 def skill_path(home: Path | None = None) -> Path:
@@ -65,6 +72,16 @@ def _skill_enabled(cfg: dict, skill: Path) -> bool:
     return True
 
 
+def _plugin_entry(cfg: dict) -> tuple[str, dict] | None:
+    plugins = cfg.get("plugins") or {}
+    if PLUGIN_ID in plugins:
+        return PLUGIN_ID, plugins[PLUGIN_ID] or {}
+    for pid, entry in plugins.items():  # same plugin from a renamed/forked marketplace
+        if pid.split("@", 1)[0] == PLUGIN_NAME and isinstance(entry, dict):
+            return pid, entry
+    return None
+
+
 def status() -> dict:
     """Current switch position and Relay roles. Reads files only."""
     home = codex_home()
@@ -72,15 +89,28 @@ def status() -> dict:
     name = _server_name()
     server = (cfg.get("mcp_servers") or {}).get(name)
     skill = skill_path(home)
-    installed = server is not None and skill.is_file()
+    direct = server is not None and skill.is_file()
     server_on = server is not None and server.get("enabled", True) is not False
     skill_on = skill.is_file() and _skill_enabled(cfg, skill)
+    plugin = _plugin_entry(cfg)
+    plugin_on = plugin is not None and plugin[1].get("enabled", True) is not False
+    mode = "both" if (plugin and direct) else "plugin" if plugin else "direct" if direct else None
+    if mode == "plugin":
+        enabled = plugin_on
+    elif mode == "direct":
+        enabled = server_on and skill_on
+    else:
+        enabled = plugin_on and server_on and skill_on
     return {
-        "installed": installed,
-        "enabled": installed and server_on and skill_on,
+        "installed": mode is not None,
+        "mode": mode,
+        "plugin_id": plugin[0] if plugin else None,
+        "enabled": mode is not None and enabled,
+        "plugin_enabled": plugin_on,
         "server_enabled": server_on,
         "skill_enabled": skill_on,
         "roles": dict(load(None).roles),
+        "config_path": str(relay_toml()),
         "workspace_note": "A project's .relay/relay.toml, if present, overrides these roles in that project.",
     }
 
@@ -116,19 +146,54 @@ def _check(model: str, effort: str) -> None:
         raise ValueError(f"invalid reasoning effort: {effort!r}")
 
 
-def _codex_edits(cmd: list[str] | None, edits: list[dict], skill_on: bool) -> None:
-    cmd = cmd or codex_cli.resolve_command(load(None).expert.get("codex_command", "auto"))
-    with codex_cli.AppServer(cmd) as srv:
-        srv.request("skills/config/write", {"path": str(skill_path()), "enabled": skill_on})
-        srv.request("config/batchWrite", {"edits": edits, "reloadUserConfig": True})
+def _codex_cmd(cmd: list[str] | None) -> list[str]:
+    return cmd or codex_cli.resolve_command(load(None).expert.get("codex_command", "auto"))
 
 
 def set_enabled(on: bool, cmd: list[str] | None = None) -> dict:
     """Switch Relay on or off. Takes effect when Codex Desktop next starts."""
-    if not status()["installed"]:
+    st = status()
+    if not st["installed"]:
         raise RuntimeError("Relay is not installed; run scripts\\install.ps1 first")
-    edits = [{"keyPath": f"mcp_servers.{_server_name()}.enabled", "mergeStrategy": "upsert", "value": on}]
-    _codex_edits(cmd, edits, skill_on=on)
+    edits = []
+    if st["mode"] in ("plugin", "both"):
+        edits.append({"keyPath": f"plugins.{st['plugin_id']}.enabled", "mergeStrategy": "upsert", "value": on})
+    if st["mode"] in ("direct", "both"):
+        edits.append({"keyPath": f"mcp_servers.{_server_name()}.enabled", "mergeStrategy": "upsert", "value": on})
+    with codex_cli.AppServer(_codex_cmd(cmd)) as srv:
+        if st["mode"] in ("direct", "both"):
+            srv.request("skills/config/write", {"path": str(skill_path()), "enabled": on})
+        srv.request("config/batchWrite", {"edits": edits, "reloadUserConfig": True})
+    return status()
+
+
+def install_plugin(source: str | Path = REPO_ROOT, cmd: list[str] | None = None) -> dict:
+    """Add `source` (a folder or git URL holding .agents/plugins/marketplace.json) as a Codex
+    plugin marketplace and install the relay plugin from it. Running it again refreshes the
+    installed copy (Codex copies a local folder into ~/.codex/plugins/cache at install time)."""
+    with codex_cli.AppServer(_codex_cmd(cmd), timeout=120) as srv:
+        added = srv.request("marketplace/add", {"source": str(source)})
+        if added.get("marketplaceName") != MARKETPLACE_NAME:
+            raise RuntimeError(f"unexpected marketplace name {added.get('marketplaceName')!r}")
+        manifest = Path(added["installedRoot"]) / ".agents" / "plugins" / "marketplace.json"
+        srv.request("plugin/install", {"pluginName": PLUGIN_NAME, "marketplacePath": str(manifest)})
+    return status()
+
+
+def uninstall_plugin(cmd: list[str] | None = None) -> dict:
+    """Uninstall the plugin (Codex removes its cached copy) and forget the marketplace.
+    A local source folder is not touched."""
+    st = status()
+    with codex_cli.AppServer(_codex_cmd(cmd), timeout=120) as srv:
+        if st["plugin_id"]:
+            srv.request("plugin/uninstall", {"pluginId": st["plugin_id"]})
+        try:
+            srv.request("marketplace/remove", {"marketplaceName": MARKETPLACE_NAME})
+        except RuntimeError:
+            pass  # not added (e.g. installed from another marketplace)
+    leftover = codex_home() / "plugins" / "cache" / MARKETPLACE_NAME
+    if leftover.is_dir() and not any(leftover.iterdir()):
+        leftover.rmdir()  # Codex removes the plugin's files but leaves this empty folder
     return status()
 
 
@@ -204,24 +269,33 @@ def _set_toml_keys(path: Path, section: str, values: dict) -> None:
 
 
 def set_expert(model: str, effort: str) -> dict:
-    """Change the expert model and reasoning effort in config/relay.toml.
+    """Change the expert model and reasoning effort in Relay's user-level relay.toml.
 
     Also updates the optional native `relay_expert` agent so both expert backends agree.
     Read by the relay server at each escalation, so it applies to the next escalation.
     """
     _check(model, effort)
-    if not RELAY_TOML.is_file():
-        shutil.copyfile(EXAMPLE_TOML, RELAY_TOML)
-    backup = RELAY_TOML.read_bytes()
+    path = ensure_user_config()
+    backup = path.read_bytes()
     try:
-        _set_toml_keys(RELAY_TOML, "roles", {"expert_model": model, "expert_reasoning_effort": effort})
+        _set_toml_keys(path, "roles", {"expert_model": model, "expert_reasoning_effort": effort})
     except Exception:
-        RELAY_TOML.write_bytes(backup)
+        path.write_bytes(backup)
         raise
     agent = codex_home() / "agents" / "relay_expert.toml"
     if agent.is_file():
         _set_toml_keys_top(agent, {"model": model, "model_reasoning_effort": effort})
     return status()
+
+
+def ensure_user_config() -> Path:
+    """Create the user-level relay.toml if missing: from an older in-repo config/relay.toml
+    when there is one (so existing settings carry over), else from the example."""
+    path = relay_toml()
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(LEGACY_TOML if LEGACY_TOML.is_file() else EXAMPLE_TOML, path)
+    return path
 
 
 def _set_toml_keys_top(path: Path, values: dict) -> None:
@@ -239,3 +313,26 @@ def _set_toml_keys_top(path: Path, values: dict) -> None:
     new = "\n".join(lines) + "\n"
     tomllib.loads(new)
     path.write_text(new, encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`python -m relay.settings status|install-plugin [source]|uninstall-plugin|init-config`"""
+    import sys
+    args = sys.argv[1:] if argv is None else argv
+    if not args or args[0] not in ("status", "install-plugin", "uninstall-plugin", "init-config"):
+        print(main.__doc__)
+        return 2
+    if args[0] == "install-plugin":
+        out = install_plugin(args[1] if len(args) > 1 else REPO_ROOT)
+    elif args[0] == "uninstall-plugin":
+        out = uninstall_plugin()
+    elif args[0] == "init-config":
+        out = {"config_path": str(ensure_user_config())}
+    else:
+        out = status()
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

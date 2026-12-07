@@ -9,6 +9,32 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# Plugin identity: .agents/plugins/marketplace.json names the marketplace, .codex-plugin/plugin.json
+# names the plugin. Codex refers to an installed plugin as "<plugin>@<marketplace>".
+PLUGIN_NAME = "relay"
+MARKETPLACE_NAME = "codex-relay"
+PLUGIN_ID = f"{PLUGIN_NAME}@{MARKETPLACE_NAME}"
+
+
+def codex_home() -> Path:
+    env = os.environ.get("CODEX_HOME")
+    return Path(env) if env else Path.home() / ".codex"
+
+
+def user_config_path() -> Path:
+    """Relay's user-level settings. Lives outside the code so a plugin update (which replaces
+    the installed copy under ~/.codex/plugins/cache) does not lose them."""
+    return codex_home() / "relay" / "relay.toml"
+
+
+def running_plugin_id() -> str | None:
+    """`<plugin>@<marketplace>` when this code runs from Codex's plugin cache
+    (<codex home>/plugins/cache/<marketplace>/<plugin>/<version>), else None."""
+    parts = REPO_ROOT.parts
+    if len(parts) >= 5 and parts[-5].lower() == "plugins" and parts[-4].lower() == "cache":
+        return f"{parts[-2]}@{parts[-3]}"
+    return None
+
 DEFAULTS: dict = {
     "roles": {
         # The executor is the Codex Desktop thread itself; the model is chosen in the
@@ -84,6 +110,8 @@ def candidate_paths(workspace: str | None) -> list[Path]:
         paths.append(Path(env))
     if workspace:
         paths.append(Path(workspace) / ".relay" / "relay.toml")
+    paths.append(user_config_path())
+    # Older installs kept it in the repo; still read so nothing changes until the next save.
     paths.append(REPO_ROOT / "config" / "relay.toml")
     return paths
 

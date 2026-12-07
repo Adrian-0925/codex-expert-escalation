@@ -425,6 +425,91 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual([m["id"] for m in models], ["m-small", "m-big"])
         self.assertEqual(models[1]["efforts"], ["high", "xhigh"])
 
+    def plugin_config(self, enabled=True):
+        (self.home / "skills" / "relay" / "SKILL.md").unlink()
+        (self.home / "config.toml").write_text(
+            'model = "x"\n\n[plugins."relay@codex-relay"]\nenabled = ' + ("true" if enabled else "false") + "\n",
+            encoding="utf-8")
+
+    def test_plugin_mode_status_and_switch(self):
+        self.plugin_config(enabled=False)
+        st = self.settings.status()
+        self.assertEqual((st["installed"], st["mode"], st["plugin_id"], st["enabled"]),
+                         (True, "plugin", "relay@codex-relay", False))
+        self.settings.set_enabled(True)
+        # Plugin mode: one config write, no skills/config entry (the plugin owns its skill).
+        self.assertEqual(self.requests(), [{"method": "config/batchWrite", "params": {
+            "edits": [{"keyPath": "plugins.relay@codex-relay.enabled", "mergeStrategy": "upsert", "value": True}],
+            "reloadUserConfig": True}}])
+
+    def test_both_registrations_are_reported_and_switched_together(self):
+        self.codex_config(extra='\n[plugins."relay@codex-relay"]\nenabled = true\n')
+        self.assertEqual(self.settings.status()["mode"], "both")
+        self.settings.set_enabled(False)
+        reqs = self.requests()
+        self.assertEqual([r["method"] for r in reqs], ["skills/config/write", "config/batchWrite"])
+        self.assertEqual([e["keyPath"] for e in reqs[1]["params"]["edits"]],
+                         ["plugins.relay@codex-relay.enabled", "mcp_servers.relay.enabled"])
+
+    def test_install_and_uninstall_plugin_use_codex_api(self):
+        self.plugin_config()
+        self.settings.install_plugin("C:/src/codex-relay")
+        self.settings.uninstall_plugin()
+        reqs = self.requests()
+        self.assertEqual([r["method"] for r in reqs],
+                         ["marketplace/add", "plugin/install", "plugin/uninstall", "marketplace/remove"])
+        self.assertEqual(reqs[0]["params"], {"source": "C:/src/codex-relay"})
+        self.assertEqual(reqs[1]["params"]["pluginName"], "relay")
+        self.assertEqual(Path(reqs[1]["params"]["marketplacePath"]),
+                         Path("C:/src/codex-relay/.agents/plugins/marketplace.json"))
+        self.assertEqual(reqs[2]["params"], {"pluginId": "relay@codex-relay"})
+
+    def test_user_config_is_seeded_outside_the_code(self):
+        from relay import config
+        self.settings.RELAY_TOML = None
+        del os.environ["RELAY_CONFIG"]
+        path = self.settings.ensure_user_config()
+        self.assertEqual(path, self.home / "relay" / "relay.toml")
+        self.settings.set_expert("gpt-6.1-terra", "low")
+        self.assertIn(path, config.candidate_paths(None))
+        self.assertEqual(config.load(None).source, str(path))
+        self.assertEqual(config.load(None).roles["expert_model"], "gpt-6.1-terra")
+
+
+class PluginLayoutTests(unittest.TestCase):
+    """The plugin manifests point at files that exist, and the expert switches the plugin off."""
+
+    def test_manifests(self):
+        from relay import config
+        plugin = json.loads((ROOT / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        market = json.loads((ROOT / ".agents" / "plugins" / "marketplace.json").read_text(encoding="utf-8"))
+        mcp = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))
+        self.assertEqual(f'{plugin["name"]}@{market["name"]}', config.PLUGIN_ID)
+        self.assertEqual(market["plugins"][0]["name"], plugin["name"])
+        self.assertTrue((ROOT / plugin["skills"] / "relay" / "SKILL.md").is_file())
+        self.assertTrue((ROOT / plugin["mcpServers"]).is_file())
+        self.assertTrue((ROOT / plugin["interface"]["logo"]).is_file())
+        server = mcp["mcpServers"][config.DEFAULTS["expert"]["mcp_server_name"]]
+        self.assertTrue((ROOT / server["args"][-1]).is_file())
+        import relay
+        self.assertEqual(plugin["version"], relay.__version__)
+
+    def test_running_plugin_id(self):
+        from relay import config
+        saved = config.REPO_ROOT
+        try:
+            config.REPO_ROOT = Path("C:/Users/u/.codex/plugins/cache/codex-relay/relay/0.2.0")
+            self.assertEqual(config.running_plugin_id(), "relay@codex-relay")
+            config.REPO_ROOT = Path("D:/Orchestrator")
+            self.assertIsNone(config.running_plugin_id())
+        finally:
+            config.REPO_ROOT = saved
+
+    def test_expert_disables_the_plugin(self):
+        from relay import config, expert
+        cmd = expert.build_command(["codex"], config.load(None), "D:/w", "advice", Path("D:/w/last.json"))
+        self.assertIn("plugins.relay@codex-relay.enabled=false", cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

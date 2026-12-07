@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from .codex_cli import CREATE_NO_WINDOW
+from .config import PLUGIN_ID, running_plugin_id
 
 SCHEMA = Path(__file__).resolve().parent / "schemas" / "expert_result.schema.json"
 
@@ -36,6 +37,9 @@ def build_command(codex: list[str], cfg, workspace: str, deliverable: str, last_
         # transport"), so a placeholder command is pinned too; it is never started.
         "-c", f'mcp_servers.{server}.command="relay-disabled-for-expert"',
         "-c", f"mcp_servers.{server}.enabled=false",
+        # Installed as a Codex plugin, the plugin also brings the relay skill; switch the whole
+        # plugin off. Codex's -c parser wants this key unquoted (a quoted id is not matched).
+        "-c", f"plugins.{running_plugin_id() or PLUGIN_ID}.enabled=false",
         "-c", "agents.enabled=false",
     ]
     if not ex.get("persist_sessions", False):

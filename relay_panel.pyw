@@ -1,6 +1,7 @@
 """Codex Relay control panel: the on/off switch and the expert model. Run with pythonw (no console).
 
-Codex Desktop reads the switch when it starts, so switching takes effect after a restart; the
+Codex Desktop reads the switch when it starts, so switching here takes effect after a restart
+(when Relay is installed as a plugin, Codex's own Settings > Plugins toggle is the direct way); the
 "重启 Codex" button waits for Desktop to be quit and opens it again. The expert model applies to
 relay tasks started after it is saved. The executor model is picked in Codex's own model picker.
 """
@@ -144,11 +145,17 @@ class Panel:
             self.toggle_btn.configure(text="关闭 Relay" if on else "开启 Relay", state="normal")
         self.save_btn.configure(state="normal")
         self.restart_btn.configure(state="normal")
-        lines = [
-            "开关要在 Codex Desktop 重启后才生效（点右边「重启 Codex」）。",
+        lines = []
+        if st.get("mode") in ("plugin", "both"):
+            lines.append("Relay 以 Codex 插件形式安装：推荐直接在 Codex「设置 → Plugins」里开关，即时生效。")
+        if st.get("mode") == "both":
+            lines.append("注意：同时还有旧的直接注册，会重复加载。请重新运行 install.ps1 清理。")
+        lines += [
+            "这里的开关要在 Codex Desktop 重启后才生效（点右边「重启 Codex」）。",
             "专家模型保存后，对之后新开始的 relay 任务生效，不用重启。",
             "执行模型就是 Codex 对话右下角选的模型，在 Codex 里直接换。",
             "使用：在 Codex 的 Work 输入框输入 $relay，从补全里选 Relay，再写任务。",
+            "设置文件：" + st.get("config_path", ""),
         ]
         self.note_var.set("\n".join(lines))
         self.current = st

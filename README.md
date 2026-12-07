@@ -36,9 +36,11 @@ relay_escalate ── 生成结构化交接文件（8 节 + 当前 diff + 命令
 
 - Windows 上的 Codex Desktop（已在 26.1201.5006.0 / 内置 codex 0.174.0-alpha.17 上检查过配置加载）。
 - 已用 ChatGPT 账号登录 Codex。
-- Python 3.11+（只用标准库），Git。
+- Python 3.11+（只用标准库），并且在 PATH 里能以 `python` 调用（插件用它启动 MCP 服务）；Git。
 
-## 安装
+## 安装（Codex 插件）
+
+Relay 以 **Codex 插件**的形式安装：仓库根目录本身就是插件（`.codex-plugin/plugin.json`），同时也是只含这一个插件的插件源（`.agents/plugins/marketplace.json`，名为 `codex-relay`）。插件会带上 relay MCP 服务和 `$relay` skill，安装后在 Codex「设置 → Plugins」里有一个 **Codex Relay** 开关。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
@@ -46,13 +48,18 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 
 脚本会：
 
-1. 备份 `%USERPROFILE%\.codex\config.toml` 为 `config.toml.relay-backup-<时间>`，然后**只追加**一个 `[mcp_servers.relay]` 表（`tool_timeout_sec = 3600`，因为专家会运行数分钟）；用 `codex mcp list` 校验，Codex 拒绝就自动还原。
-2. 把 `skill\relay` 复制到 `%USERPROFILE%\.codex\skills\relay`。
-3. 加 `-WithNativeAgent` 时，复制 `agents\relay_expert.toml` 到 `%USERPROFILE%\.codex\agents\`（native 后端和 skill 的后备路径使用）。
-4. 若不存在则用示例生成 `config\relay.toml`。
-5. 在开始菜单和桌面创建 **Codex Relay** 快捷方式（控制面板，见下节）；加 `-NoShortcut` 跳过。
+1. 备份 `%USERPROFILE%\.codex\config.toml` 为 `config.toml.relay-backup-<时间>`。
+2. 如果发现旧版的直接注册（`[mcp_servers.relay]` 表或 `%USERPROFILE%\.codex\skills\relay`），先删掉（同样先备份），避免重复加载。
+3. 通过 Codex 自带的本地接口（`codex app-server` 的 `marketplace/add`、`plugin/install`）把本目录添加为插件源，并安装 `relay` 插件。配置里只会多出 `[marketplaces.codex-relay]` 和 `[plugins."relay@codex-relay"]` 两项。Codex 会把本目录复制到 `%USERPROFILE%\.codex\plugins\cache\codex-relay\relay\<版本>`；**更新本目录后要重新运行一次脚本**，复制件才会更新。
+4. 若不存在则生成 Relay 自己的设置文件 `%USERPROFILE%\.codex\relay\relay.toml`：有旧的 `config\relay.toml` 就沿用它，否则用示例。设置放在插件目录之外，插件更新时不会丢失。
+5. 加 `-WithNativeAgent` 时，复制 `agents\relay_expert.toml` 到 `%USERPROFILE%\.codex\agents\`（native 后端和 skill 的后备路径使用）。
+6. 在开始菜单和桌面创建 **Codex Relay** 快捷方式（控制面板，见下文）；加 `-NoShortcut` 跳过。
 
-先核对 `config\relay.toml` 里的模型名（`codex debug models` 或 Desktop 模型选择器里能看到的名字），然后**完全退出并重新打开 Codex Desktop**。
+先核对设置文件里的模型名（`codex debug models` 或 Desktop 模型选择器里能看到的名字），然后**完全退出并重新打开 Codex Desktop**（「文件 → 退出」）。
+
+也可以不用脚本，在 Codex 里手动安装：「设置 → Plugins → Add」添加插件源（本目录，或 `https://github.com/Adrian-0925/codex-relay.git`），然后安装 Codex Relay。这样不会创建设置文件和快捷方式，专家模型按内置默认值；手动添加插件源这条路径本项目还没有实测。
+
+旧的直接注册方式（不经过插件系统，只追加 `[mcp_servers.relay]` 并复制 skill）还保留，加 `-Direct` 使用。
 
 ## 从 Codex Desktop 发起
 
@@ -64,13 +71,17 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 
 中断后在同一项目里再次 `$relay 继续`，会从 `.relay/` 里的记录接着做。
 
-## 开关、专家模型与重启（控制面板）
+## 开关
+
+**推荐：Codex 自带的插件开关。** 「设置 → Integrations → Plugins」里的 **Codex Relay** 开关**即时生效**，不用重启。已在 Desktop 26.1201.5006.0 上实测：关掉后右上角提示 "Codex Relay plugin disabled"，新对话里输入 `$rel` 补全为空；打开后提示 "enabled"，`$relay` 立刻回到补全里。它写的就是 `config.toml` 里的 `[plugins."relay@codex-relay"] enabled`。
+
+## 专家模型与重启（控制面板）
 
 双击桌面或开始菜单里的 **Codex Relay**，会打开一个小窗口，不用输入任何命令：
 
-- **开启 / 关闭 Relay**：一个按钮。点完会问是否马上重启 Codex。
+- **开启 / 关闭 Relay**：一个按钮，和插件开关改的是同一项。点完会问是否马上重启 Codex。
   - 关闭后 Codex 不再加载 relay 服务，`$relay` 也会从补全列表里消失。开启后恢复。
-  - 生效时机：Codex Desktop 只在启动时读取这个设置，所以要重启 Codex 才生效。已在 Desktop 26.1201.5006.0 上实测，关闭和开启两个方向都需要重启。
+  - 生效时机：面板是 Codex 之外的进程，正在运行的 Codex Desktop 不会读到它写入的改动，所以要重启 Codex 才生效（关闭和开启两个方向都实测过）。想即时生效就用上面的插件开关。
 - **重启 Codex**：点了以后，请在 Codex 里选「文件 → 退出」（英文界面是 File → Quit）。只关窗口不算退出，Codex 会留在托盘里。面板等到 Codex 退出后会自动重新打开它，最多等 3 分钟。面板不会强制结束 Codex，以免打断它正在写入的数据。
 - **专家模型**：下拉框里是你的账号当前可用的模型，列表读取自 Codex 自带的模型目录，不调用模型。选好档位后点「保存」，之后新开始的 relay 任务就会用新的专家模型，不用重启。
 
@@ -78,12 +89,14 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 
 说明：
 
-- 开关改 Codex 配置时，用的是 Codex 自带的本地接口（`codex app-server` 的 `config/batchWrite` 和 `skills/config/write`），和 Desktop 保存自己的设置用的是同一个写入器。只改 relay 自己的那两项。
-- 专家模型写在 `config\relay.toml`，这个文件不进 Git。如果装了 native 专家 agent，它的模型也会一起更新。
+- 面板改 Codex 配置时，用的是 Codex 自带的本地接口（`codex app-server` 的 `config/batchWrite`，旧的直接注册方式还会用 `skills/config/write`），和 Desktop 保存自己的设置用的是同一个写入器。只改 relay 自己的那一项。
+- 专家模型写在 `%USERPROFILE%\.codex\relay\relay.toml`，在插件目录之外，不进 Git。如果装了 native 专家 agent，它的模型也会一起更新。
 - 如果某个项目里有 `.relay\relay.toml`，它会在那个项目里覆盖面板的专家设置。
-- Codex 的模型选择器里加不了「Relay」这样的选项：列表来自 OpenAI 服务器返回的账号模型目录，本地没有官方方式扩展；要绕过它就得拦截登录凭证，本项目不做。
+- Codex 的模型选择器里加不了「Relay」这样的选项：列表来自当前模型提供方（本机只有内置的 `openai`，不可编辑）的模型目录。自定义提供方只能是「网关地址 + API Key」或 AWS Bedrock，要么得转发登录凭证，要么得走 API Key，都违背本项目的边界，所以不做。
 
-## 配置（`config\relay.toml`，或项目内 `.relay\relay.toml`，或环境变量 `RELAY_CONFIG`）
+## 配置（`%USERPROFILE%\.codex\relay\relay.toml`，或项目内 `.relay\relay.toml`，或环境变量 `RELAY_CONFIG`）
+
+查找顺序：`RELAY_CONFIG` → 项目内 `.relay\relay.toml` → `%USERPROFILE%\.codex\relay\relay.toml` → 旧版的 `config\relay.toml`（仍会读取，面板第一次保存时会把它复制到新位置）。
 
 | 段 | 键 | 默认 | 说明 |
 |---|---|---|---|
@@ -123,7 +136,8 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 
 - 不修改 Desktop 安装目录、缓存或私有数据库；成果都在本仓库和你的项目 `.relay/` 下。
 - codex 可执行文件路径在每次调用时重新解析，Desktop 更新换了 `bin\<hash>` 目录也不受影响。
-- 依赖的外部接口：`codex exec` 参数（`--json`、`-m`、`-c`、`-s`、`--output-schema`、`-o`、`--ephemeral`）、`codex app-server` 的 `account/rateLimits/read`、MCP stdio、skill 目录格式、自定义 agent TOML。Codex 更新后先跑：
+- 插件复制件由 Codex 自己通过 `plugin/install` 写入 `plugins\cache`，本项目不直接改那个目录。
+- 依赖的外部接口：`codex exec` 参数（`--json`、`-m`、`-c`、`-s`、`--output-schema`、`-o`、`--ephemeral`）、`codex app-server` 的 `account/rateLimits/read`、`config/batchWrite`、`marketplace/add|remove`、`plugin/install|uninstall`、插件清单格式（`.codex-plugin/plugin.json`、`.agents/plugins/marketplace.json`、`.mcp.json`）、MCP stdio、skill 目录格式、自定义 agent TOML。专家进程用 `-c plugins.relay@codex-relay.enabled=false` 关掉插件（这个键必须不加引号，加了引号 Codex 不认，已实测）。Codex 更新后先跑：
 
   ```powershell
   python -m unittest discover -s D:\Orchestrator\tests
@@ -137,7 +151,8 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\uninstall.ps1
 ```
 
-删除 `[mcp_servers.relay]` 表（先备份）、relay skill 和 relay_expert agent；项目里的 `.relay/` 记录保留。
+先备份 `config.toml`，再通过 Codex 的接口卸载插件（`plugin/uninstall`，Codex 会删掉自己的插件复制件）并移除 `codex-relay` 插件源；本目录不动。旧版直接注册的 `[mcp_servers.relay]` 表和 skill 复制件如果还在，也一并删除。最后删掉 relay_expert agent 和两个快捷方式。`%USERPROFILE%\.codex\relay\` 里的设置和项目里的 `.relay/` 记录保留，需要的话手动删除。
+只想临时停用的话，用插件开关就够了，不用卸载。
 若装了用量 hook：`python D:\Orchestrator\scripts\hooks_tool.py remove`。
 需要精确回到安装前的文件，可把最新的 `config.toml.relay-backup-<时间>` 复制回 `config.toml`（会丢掉之后对该文件的其他改动）。
 
@@ -157,6 +172,10 @@ relay/              MCP 服务与编排逻辑（仅标准库）
   templates/, schemas/  专家协议与输出 schema
   usage_hook.py     可选 PostModelRequest 用量 hook
 relay_mcp.py        MCP 入口
+.codex-plugin/      插件清单 plugin.json（名称、版本、skill 与 MCP 入口、显示信息）
+.agents/plugins/    插件源清单 marketplace.json（codex-relay，只含 relay 一个插件）
+.mcp.json           插件的 MCP 服务定义（python ./relay_mcp.py）
+assets/relay.svg    插件图标（本项目自绘）
 skill/relay/        Desktop 中的 $relay skill
 agents/             relay_expert 自定义 agent（native 后端 / 后备）
 config/             配置示例

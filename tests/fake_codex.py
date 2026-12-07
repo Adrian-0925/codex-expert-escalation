@@ -20,7 +20,8 @@ def app_server():
         msg = json.loads(line)
         if msg.get("method") == "initialize":
             print(json.dumps({"id": msg["id"], "result": {"userAgent": "fake"}}), flush=True)
-        elif msg.get("method") in ("config/batchWrite", "skills/config/write", "model/list"):
+        elif msg.get("method") in ("config/batchWrite", "skills/config/write", "model/list", "marketplace/add",
+                                   "plugin/install", "plugin/uninstall", "marketplace/remove"):
             log = os.environ.get("FAKE_APPSERVER_LOG")
             if log:
                 with open(log, "a", encoding="utf-8") as fh:
@@ -34,6 +35,9 @@ def app_server():
                     {"model": "m-big", "displayName": "M Big", "hidden": False,
                      "supportedReasoningEfforts": [{"reasoningEffort": "high"}, {"reasoningEffort": "xhigh"}]},
                 ], "nextCursor": None}
+            elif msg["method"] == "marketplace/add":
+                result = {"marketplaceName": "codex-relay", "installedRoot": msg["params"]["source"],
+                          "alreadyAdded": False}
             print(json.dumps({"id": msg["id"], "result": result}), flush=True)
         elif msg.get("method") == "account/rateLimits/read":
             print(json.dumps({"id": msg["id"], "result": {

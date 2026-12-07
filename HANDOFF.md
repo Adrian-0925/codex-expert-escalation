@@ -25,8 +25,10 @@
 
 | 文件 | 改动 | 恢复 |
 |---|---|---|
-| `%USERPROFILE%\.codex\config.toml` | 末尾追加 6 行 `[mcp_servers.relay]`，其余未动（已用 diff 确认） | 备份 `config.toml.relay-backup-20261207-082703`；或运行 `scripts\uninstall.ps1` |
-| `%USERPROFILE%\.codex\skills\relay\` | 新增（之前不存在） | uninstall 删除 |
+| `%USERPROFILE%\.codex\config.toml` | 2026-12-07 改为插件安装：删掉了 `[mcp_servers.relay]`，新增 `[plugins."relay@codex-relay"]` 和 `[marketplaces.codex-relay]`，其余未动（已用 diff 确认） | 插件安装前的备份 `config.toml.relay-uninstall-backup-20261207-125856`；最初安装前的备份 `config.toml.relay-backup-20261207-082703`；或运行 `scripts\uninstall.ps1` |
+| `%USERPROFILE%\.codex\plugins\cache\codex-relay\` | Codex 通过 `plugin/install` 写入的插件复制件 | uninstall（`plugin/uninstall`）删除 |
+| `%USERPROFILE%\.codex\relay\relay.toml` | 新增，复制自原 `config\relay.toml` | 手动删除 |
+| `%USERPROFILE%\.codex\skills\relay\` | 第一阶段新增；改为插件后已删除（插件自带 skill） | — |
 | `%USERPROFILE%\.codex\agents\relay_expert.toml` | 新增（之前不存在） | uninstall 删除 |
 
 未改动：`hooks.json`（用量 hook 只提供工具，未安装）、原有 6 个自定义 agent、已停用的 `codex-orchestrate` skill、
@@ -45,6 +47,7 @@
 - 用量：专家 token（实测）；订阅限额百分比（开始/升级前后/结束）；可选的 PostModelRequest hook 记录执行模型用量
 - 额度已满时不启动专家、不扣预算；同模型同档位退化为单模型
 - 安装/卸载脚本（备份、校验、失败自动还原）、演示任务与准备脚本
+- 打包成 Codex 插件（0.2.0）：仓库根目录即插件和插件源 `codex-relay`；`install.ps1` 默认按插件安装，并迁移旧的直接注册；设置移到 `~/.codex/relay/relay.toml`；专家进程用 `-c plugins.relay@codex-relay.enabled=false` 关掉插件。Desktop 实测：「设置 → Plugins」里出现 Codex Relay，开关即时生效（`$relay` 补全随之出现或消失），插件的 MCP 服务能加载 6 个工具
 
 ## 5. 实际执行过的验证与结果
 

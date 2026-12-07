@@ -1,0 +1,31 @@
+{
+  "name": "relay",
+  "version": "0.2.0",
+  "description": "Executor/expert relay for Codex: the everyday model does the work and hands only hard sub-problems to a stronger expert model, then continues from the expert's handback.",
+  "author": {
+    "name": "Adrian-0925",
+    "url": "https://github.com/Adrian-0925"
+  },
+  "homepage": "https://github.com/Adrian-0925/codex-relay",
+  "repository": "https://github.com/Adrian-0925/codex-relay",
+  "license": "MIT",
+  "keywords": ["relay", "escalation", "expert model", "orchestration", "mcp"],
+  "skills": "./skill/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Codex Relay",
+    "shortDescription": "Executor model works; expert model takes hard sub-problems",
+    "longDescription": "Relay mode keeps a task on your everyday model and escalates only specific hard sub-problems to a stronger expert model through local MCP tools. The expert's result is handed back so the thread continues without redoing work. Not affiliated with or endorsed by OpenAI. Requires Python 3.11+ on PATH as `python`.",
+    "developerName": "Adrian-0925",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "websiteURL": "https://github.com/Adrian-0925/codex-relay",
+    "supportURL": "https://github.com/Adrian-0925/codex-relay/issues",
+    "composerIcon": "./assets/relay.svg",
+    "logo": "./assets/relay.svg",
+    "defaultPrompt": [
+      "Use $relay for this task."
+    ],
+    "brandColor": "#2F6FEB"
+  }
+}

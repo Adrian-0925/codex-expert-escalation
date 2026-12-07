@@ -12,6 +12,8 @@
 | Codex 文档 | docs/codex-integration.md | learn.chatgpt.com/docs | OpenAI 网站条款 | 转述与链接 |
 | Codex 行为事实 | docs/codex-integration.md | 本机 `codex debug prompt-input`、`--help`、`mcp list` 输出 | Codex CLI 为 Apache-2.0；输出中的提示文字属 OpenAI | 只陈述事实，不收录提示原文 |
 | 模型名称（gpt-6.2-sol 等） | 配置示例、文档 | 本机模型目录 | 商标/名称，非代码 | 作为可替换的配置值出现 |
+| Codex 插件清单格式（字段名与目录约定） | .codex-plugin/plugin.json、.agents/plugins/marketplace.json、.mcp.json | 参照本机已装插件的清单字段：text-to-cad（github.com/earthtojake/text-to-cad，MIT）和 Codex 自带插件源；以及 `codex app-server generate-json-schema` 生成的接口 schema | 字段名属格式约定，不是受保护的表达 | 只沿用字段名和结构，所有取值（描述、提示、颜色等）为本项目自写；未复制对方的文件、图标或文案 |
+| 插件图标 | assets/relay.svg | 本项目自绘 | MIT（随本项目） | — |
 
 ## 2. 刻意排除在仓库之外的材料
 

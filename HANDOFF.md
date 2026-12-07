@@ -18,7 +18,7 @@
 
 ## 2. 项目位置
 
-- 仓库：`D:\Orchestrator`（Git，分支 `main`，尚未推送任何远端）
+- 仓库：`D:\Orchestrator`（Git，分支 `main`）；公开远端 https://github.com/Adrian-0925/codex-relay （2026-12-07 经所有者同意创建）
 - 私有笔记（**不在仓库内**，含授权不明的静态分析结果和账号信息）：`D:\Orchestrator-private\`
 
 ## 3. 修改过的已有文件

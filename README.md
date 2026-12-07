@@ -50,6 +50,7 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 2. 把 `skill\relay` 复制到 `%USERPROFILE%\.codex\skills\relay`。
 3. 加 `-WithNativeAgent` 时，复制 `agents\relay_expert.toml` 到 `%USERPROFILE%\.codex\agents\`（native 后端和 skill 的后备路径使用）。
 4. 若不存在则用示例生成 `config\relay.toml`。
+5. 在开始菜单和桌面创建 **Codex Relay** 快捷方式（控制面板，见下节）；加 `-NoShortcut` 跳过。
 
 先核对 `config\relay.toml` 里的模型名（`codex debug models` 或 Desktop 模型选择器里能看到的名字），然后**完全退出并重新打开 Codex Desktop**。
 
@@ -62,6 +63,22 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 4. 结束时线程会调用 `relay_finish`，并在回复里给出专家处理了哪些部分、验证结果和用量。
 
 中断后在同一项目里再次 `$relay 继续`，会从 `.relay/` 里的记录接着做。
+
+## 开关与默认模型（控制面板）
+
+双击桌面或开始菜单里的 **Codex Relay**，会打开一个小窗口，不用输入任何命令：
+
+- **开启 / 关闭 Relay**：一个按钮。关闭后 Codex 不再加载 relay 服务，`$relay` 也会从补全列表里消失。开启后恢复。
+- **执行模型 / 专家模型**：下拉框里是你的账号当前可用的模型。列表读取自 Codex 自带的模型目录，不调用模型。选好档位后点「保存模型」。
+- **勾选「开启时把 Codex 的默认模型切换为执行模型」**：开启 Relay 时，Codex 新对话的默认模型自动变成执行模型；关闭 Relay 或取消勾选时，恢复到开启前的默认模型。不勾选时，面板不改动 Codex 的默认模型。
+
+说明：
+
+- 所有改动只对**之后新建的** Codex 对话生效，已经打开的对话保持原样。
+- 面板对 Codex 配置的修改都通过 Codex 自带的本地接口完成（`codex app-server` 的 `config/batchWrite` 和 `skills/config/write`），和 Desktop 保存自己的设置用的是同一个写入器。
+- 面板自己的设置写在 `config\relay.toml`，记住的原默认模型写在 `config\panel-state.json`，两个文件都不进 Git。
+- 如果某个项目里有 `.relay\relay.toml`，它会在那个项目里覆盖面板的角色设置。
+- Codex 的模型选择器里加不了「Relay」这样的选项：列表来自 OpenAI 服务器返回的账号模型目录，本地没有官方方式扩展；要绕过它就得拦截登录凭证，本项目不做。
 
 ## 配置（`config\relay.toml`，或项目内 `.relay\relay.toml`，或环境变量 `RELAY_CONFIG`）
 

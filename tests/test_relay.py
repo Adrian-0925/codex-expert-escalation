@@ -331,5 +331,111 @@ class McpProtocolTests(RelayTestBase):
         p.stderr.close()
 
 
+class SettingsTests(unittest.TestCase):
+    """Control panel back end: the switch and default models. Codex config writes go to the fake app-server."""
+
+    def setUp(self):
+        from relay import settings
+        self.settings = settings
+        self.tmp = tempfile.mkdtemp(prefix="relay-settings-")
+        self.home = Path(self.tmp, "codex-home")
+        (self.home / "skills" / "relay").mkdir(parents=True)
+        (self.home / "skills" / "relay" / "SKILL.md").write_text("x", encoding="utf-8")
+        (self.home / "agents").mkdir()
+        shutil.copyfile(ROOT / "agents" / "relay_expert.toml", self.home / "agents" / "relay_expert.toml")
+        self.relay_toml = Path(self.tmp, "relay.toml")
+        shutil.copyfile(ROOT / "config" / "relay.example.toml", self.relay_toml)
+        self.log = Path(self.tmp, "appserver.jsonl")
+        self.env_backup = dict(os.environ)
+        os.environ.update({"CODEX_HOME": str(self.home), "RELAY_CONFIG": str(self.relay_toml),
+                           "FAKE_APPSERVER_LOG": str(self.log),
+                           "RELAY_CODEX_COMMAND": json.dumps([sys.executable, FAKE])})
+        self.saved = (settings.RELAY_TOML, settings.PANEL_STATE)
+        settings.RELAY_TOML, settings.PANEL_STATE = self.relay_toml, Path(self.tmp, "panel-state.json")
+
+    def tearDown(self):
+        self.settings.RELAY_TOML, self.settings.PANEL_STATE = self.saved
+        os.environ.clear()
+        os.environ.update(self.env_backup)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def codex_config(self, extra=""):
+        (self.home / "config.toml").write_text(
+            'model = "gpt-6.2-astra"\nmodel_reasoning_effort = "xhigh"\n' + extra
+            + "\n[mcp_servers.relay]\ncommand = 'python'\n", encoding="utf-8")
+
+    def requests(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(x) for x in self.log.read_text(encoding="utf-8").splitlines()]
+
+    def test_status_reflects_server_and_skill_switches(self):
+        self.codex_config()
+        self.assertTrue(self.settings.status()["enabled"])
+        self.codex_config(extra="[[skills.config]]\npath = '" + str(self.home / "skills" / "relay" / "SKILL.md") + "'\nenabled = false\n")
+        st = self.settings.status()
+        self.assertFalse(st["enabled"])
+        self.assertTrue(st["server_enabled"])
+        (self.home / "config.toml").write_text('model = "x"\n', encoding="utf-8")
+        self.assertFalse(self.settings.status()["installed"])
+
+    def test_switch_off_and_on_uses_codex_writer_and_restores_default(self):
+        self.codex_config()
+        self.settings.set_enabled(True, follow_default=True)
+        reqs = self.requests()
+        self.assertEqual(reqs[0], {"method": "skills/config/write",
+                                   "params": {"path": str(self.home / "skills" / "relay" / "SKILL.md"), "enabled": True}})
+        edits = {e["keyPath"]: e["value"] for e in reqs[1]["params"]["edits"]}
+        self.assertEqual(edits, {"mcp_servers.relay.enabled": True, "model": "gpt-6.2-sol", "model_reasoning_effort": "medium"})
+        state = json.loads(self.settings.PANEL_STATE.read_text(encoding="utf-8"))
+        self.assertEqual(state["saved_default"], {"model": "gpt-6.2-astra", "effort": "xhigh"})
+
+        self.log.unlink()
+        self.settings.set_enabled(False, follow_default=True)
+        reqs = self.requests()
+        self.assertFalse(reqs[0]["params"]["enabled"])
+        edits = {e["keyPath"]: e["value"] for e in reqs[1]["params"]["edits"]}
+        self.assertEqual(edits, {"mcp_servers.relay.enabled": False, "model": "gpt-6.2-astra", "model_reasoning_effort": "xhigh"})
+        self.assertNotIn("saved_default", json.loads(self.settings.PANEL_STATE.read_text(encoding="utf-8")))
+
+    def test_switch_without_follow_leaves_default_model_alone(self):
+        self.codex_config()
+        self.settings.set_enabled(False)
+        edits = [e["keyPath"] for e in self.requests()[1]["params"]["edits"]]
+        self.assertEqual(edits, ["mcp_servers.relay.enabled"])
+
+    def test_switch_refuses_when_not_installed(self):
+        (self.home / "config.toml").write_text('model = "x"\n', encoding="utf-8")
+        with self.assertRaises(RuntimeError):
+            self.settings.set_enabled(True)
+        self.assertEqual(self.requests(), [])
+
+    def test_set_roles_edits_relay_toml_and_agent(self):
+        import tomllib
+        self.codex_config()
+        before = self.relay_toml.read_text(encoding="utf-8")
+        st = self.settings.set_roles("gpt-6.1-sol", "low", "gpt-6.1-terra", "xhigh")
+        after = self.relay_toml.read_text(encoding="utf-8")
+        self.assertEqual(st["roles"], {"executor_model": "gpt-6.1-sol", "executor_reasoning_effort": "low",
+                                       "expert_model": "gpt-6.1-terra", "expert_reasoning_effort": "xhigh"})
+        # comments and other sections survive; only the four role lines changed
+        changed = [a for a, b in zip(after.splitlines(), before.splitlines()) if a != b]
+        self.assertEqual(len(changed), 4, changed)
+        self.assertEqual(len(after.splitlines()), len(before.splitlines()))
+        agent = tomllib.loads((self.home / "agents" / "relay_expert.toml").read_text(encoding="utf-8"))
+        self.assertEqual((agent["model"], agent["model_reasoning_effort"]), ("gpt-6.1-terra", "xhigh"))
+        self.assertIn("developer_instructions", agent)
+        self.assertEqual(self.requests(), [])  # relay is on but not following: Codex default untouched
+        with self.assertRaises(ValueError):
+            self.settings.set_roles("bad model", "low", "x", "high")
+        with self.assertRaises(ValueError):
+            self.settings.set_roles("a", "turbo", "x", "high")
+
+    def test_list_models_from_catalog(self):
+        models = self.settings.list_models()
+        self.assertEqual([m["id"] for m in models], ["m-small", "m-big"])
+        self.assertEqual(models[1]["efforts"], ["high", "xhigh"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Removes what install.ps1 added: the [mcp_servers.relay] table (and any [mcp_servers.relay.*]
-  sub-tables), the relay skill, and the relay_expert agent. config.toml is backed up first.
+  sub-tables), the panel's [[skills.config]] entry for the relay skill, the relay skill, the
+  relay_expert agent and the "Codex Relay" shortcuts. config.toml is backed up first.
   Project-level .relay\ folders (task records) are left in place; delete them by hand if wanted.
 
   To roll back to the exact pre-install file instead, copy the newest
@@ -17,11 +18,22 @@ $Utf8 = New-Object System.Text.UTF8Encoding($false)
 if (Test-Path $ConfigPath) {
   $lines = [IO.File]::ReadAllLines($ConfigPath)
   $out = New-Object System.Collections.Generic.List[string]
-  $skip = $false; $removed = 0
+  $removed = 0
   $pattern = '^\s*\[\s*mcp_servers\.' + [regex]::Escape($ServerName) + '(\s*\]|\.)'
+  # Split into blocks (a header plus the lines after it), then drop our blocks: the MCP server
+  # table(s) and a [[skills.config]] entry that the control panel's switch may have added.
+  $blocks = New-Object System.Collections.Generic.List[object]
+  $cur = New-Object System.Collections.Generic.List[string]
   foreach ($l in $lines) {
-    if ($l -match '^\s*\[') { $skip = $l -match $pattern }
-    if ($skip) { $removed++ } else { $out.Add($l) }
+    if ($l -match '^\s*\[' -and $cur.Count -gt 0) { $blocks.Add($cur); $cur = New-Object System.Collections.Generic.List[string] }
+    $cur.Add($l)
+  }
+  if ($cur.Count -gt 0) { $blocks.Add($cur) }
+  foreach ($b in $blocks) {
+    $head = $b[0]
+    $ours = ($head -match $pattern) -or
+      ($head -match '^\s*\[\[\s*skills\.config\s*\]\]' -and (($b -join "`n") -match 'skills[\\/]+relay[\\/]+SKILL\.md'))
+    if ($ours) { $removed += $b.Count } else { foreach ($l in $b) { $out.Add($l) } }
   }
   if ($removed -gt 0) {
     if ($DryRun) { Write-Host "[dry-run] would remove $removed lines of [mcp_servers.$ServerName]" } else {

@@ -1,4 +1,4 @@
-"""Locate the codex binary and talk to it (version, app-server rate limits)."""
+"""Locate the codex binary and talk to it (version, app-server requests)."""
 
 from __future__ import annotations
 
@@ -75,55 +75,74 @@ def _summarise_limits(result: dict) -> dict:
     }
 
 
-def read_rate_limits(cmd: list[str], timeout: float = 20) -> dict:
-    """Ask `codex app-server` for the ChatGPT plan rate limits. No model call is made."""
-    proc = subprocess.Popen(
-        cmd + ["app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-        creationflags=CREATE_NO_WINDOW,
-    )
-    lines: queue.Queue = queue.Queue()
+class AppServer:
+    """Minimal client for `codex app-server` (newline-delimited JSON-RPC over stdio).
 
-    def pump():
-        for line in proc.stdout:
-            lines.put(line)
-        lines.put(None)
+    Used only for local, documented requests: rate limits, the model catalog and config writes.
+    None of them calls a model. Use as a context manager; the process is killed on exit.
+    """
 
-    threading.Thread(target=pump, daemon=True).start()
+    def __init__(self, cmd: list[str], timeout: float = 20, env: dict | None = None):
+        self.timeout = timeout
+        self._next = 0
+        self.proc = subprocess.Popen(
+            cmd + ["app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+            creationflags=CREATE_NO_WINDOW, env=env,
+        )
+        self._lines: queue.Queue = queue.Queue()
+        threading.Thread(target=self._pump, daemon=True).start()
 
-    def send(obj):
-        proc.stdin.write(json.dumps(obj) + "\n")
-        proc.stdin.flush()
+    def _pump(self):
+        for line in self.proc.stdout:
+            self._lines.put(line)
+        self._lines.put(None)
 
-    def wait(req_id):
+    def _send(self, obj):
+        self.proc.stdin.write(json.dumps(obj) + "\n")
+        self.proc.stdin.flush()
+
+    def request(self, method: str, params=None) -> dict:
+        """Send one request and return its `result`; raise RuntimeError on a JSON-RPC error."""
+        self._next += 1
+        req_id = self._next
+        self._send({"id": req_id, "method": method, "params": params})
         while True:
-            line = lines.get(timeout=timeout)
+            line = self._lines.get(timeout=self.timeout)
             if line is None:
                 raise RuntimeError("app-server exited")
             try:
                 msg = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if msg.get("id") == req_id:
-                return msg
+            if msg.get("id") != req_id:
+                continue
+            if "error" in msg:
+                err = msg["error"]
+                raise RuntimeError(err.get("message", str(err)) if isinstance(err, dict) else str(err))
+            return msg.get("result") or {}
 
-    try:
-        send({"id": 1, "method": "initialize",
-              "params": {"clientInfo": {"name": "codex-relay", "version": "0.1.0"}}})
-        wait(1)
-        send({"method": "initialized"})
-        send({"id": 2, "method": "account/rateLimits/read", "params": None})
-        msg = wait(2)
-        if "error" in msg:
-            return {"error": msg["error"].get("message", str(msg["error"]))}
-        return _summarise_limits(msg.get("result") or {})
-    except Exception as exc:  # noqa: BLE001
-        return {"error": f"{type(exc).__name__}: {exc}"}
-    finally:
+    def __enter__(self):
+        self.request("initialize", {"clientInfo": {"name": "codex-relay", "version": "0.1.0"}})
+        self._send({"method": "initialized"})
+        return self
+
+    def __exit__(self, *exc):
         try:
-            proc.kill()
-            proc.wait(timeout=10)
-            proc.stdin.close()
-            proc.stdout.close()
+            self.proc.kill()
+            self.proc.wait(timeout=10)
+            self.proc.stdin.close()
+            self.proc.stdout.close()
         except Exception:  # noqa: BLE001
             pass
+        return False
+
+
+def read_rate_limits(cmd: list[str], timeout: float = 20) -> dict:
+    """Ask `codex app-server` for the ChatGPT plan rate limits. No model call is made."""
+    try:
+        with AppServer(cmd, timeout) as srv:
+            return _summarise_limits(srv.request("account/rateLimits/read"))
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc) if isinstance(exc, RuntimeError) else f"{type(exc).__name__}: {exc}"
+        return {"error": msg}

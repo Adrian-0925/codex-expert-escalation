@@ -5,6 +5,7 @@ Behaviour is driven by environment variables:
   FAKE_EXPERT_MODE=solve|sleep|garbage|blocked
   FAKE_EXPERT_EDIT=path::text  file the "expert" writes (relative to -C)
   FAKE_ARGV_LOG=path           append argv + prompt length as JSON
+  FAKE_APPSERVER_LOG=path      append app-server requests (method + params) as JSON
 """
 
 import json
@@ -19,6 +20,21 @@ def app_server():
         msg = json.loads(line)
         if msg.get("method") == "initialize":
             print(json.dumps({"id": msg["id"], "result": {"userAgent": "fake"}}), flush=True)
+        elif msg.get("method") in ("config/batchWrite", "skills/config/write", "model/list"):
+            log = os.environ.get("FAKE_APPSERVER_LOG")
+            if log:
+                with open(log, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"method": msg["method"], "params": msg.get("params")}) + "\n")
+            result = {"status": "ok"}
+            if msg["method"] == "model/list":
+                result = {"data": [
+                    {"model": "m-small", "displayName": "M Small", "hidden": False, "isDefault": True,
+                     "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "medium"}]},
+                    {"model": "m-hidden", "displayName": "Hidden", "hidden": True},
+                    {"model": "m-big", "displayName": "M Big", "hidden": False,
+                     "supportedReasoningEfforts": [{"reasoningEffort": "high"}, {"reasoningEffort": "xhigh"}]},
+                ], "nextCursor": None}
+            print(json.dumps({"id": msg["id"], "result": result}), flush=True)
         elif msg.get("method") == "account/rateLimits/read":
             print(json.dumps({"id": msg["id"], "result": {
                 "ordinaryUsageAllowed": not reached,

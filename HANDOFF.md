@@ -91,4 +91,5 @@ token 不等于订阅额度；没有计算任何节省比例。
 2. 根据实测确认/修正：code mode 中长调用的稳定性、Windows 沙箱下的子进程、skill 注入方式。
 3. 安装用量 hook，取得执行模型的真实 token，才能开始讨论成本。
 4. 设计一个小规模对照（同一任务：全次旗舰 / relay / 全旗舰各一次），在额度允许时再做；在此之前不宣称节省。
-5. 发布前处理 [docs/release-checklist.md](docs/release-checklist.md) 中的未决项（许可证、提交身份）。
+5. 许可证已定为 MIT，提交沿用所有者开发邮箱；发布前再跑一遍 [docs/release-checklist.md](docs/release-checklist.md) 第 5 节的检查命令。
+6. 所有者提出可改用另一个 ChatGPT Plus 账号做实测：在 Desktop 中通过官方登录切换账号后，先用 `account/rateLimits/read` 与模型目录核对该账号可用的模型和额度（不消耗额度），必要时调整 `relay.toml` 角色映射，再做最小验证。

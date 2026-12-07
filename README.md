@@ -121,6 +121,12 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\uninstall.ps1
 若装了用量 hook：`python D:\Orchestrator\scripts\hooks_tool.py remove`。
 需要精确回到安装前的文件，可把最新的 `config.toml.relay-backup-<时间>` 复制回 `config.toml`（会丢掉之后对该文件的其他改动）。
 
+## 许可证与声明
+
+MIT，见 [LICENSE](LICENSE)。运行时不含第三方代码，仅用 Python 标准库；来源与排除项见 [docs/release-checklist.md](docs/release-checklist.md)。
+
+本项目是独立的个人项目，与 OpenAI、Google 无关联，也未获其认可。Codex、ChatGPT、Antigravity、Gemini 及模型名称归各自所有者，此处仅作描述性使用。
+
 ## 目录
 
 ```

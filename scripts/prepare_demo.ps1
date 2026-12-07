@@ -11,6 +11,14 @@ if (Test-Path $Target) {
   Remove-Item $Target -Recurse -Force
 }
 Copy-Item (Join-Path $Repo "examples\demo-task") $Target -Recurse
+# Validation limits: at most one expert run, 15-minute cap. Per-workspace config wins over config\relay.toml.
+$relayDir = Join-Path $Target ".relay"
+New-Item -ItemType Directory -Force $relayDir | Out-Null
+$cfg = (Get-Content (Join-Path $Repo "config\relay.example.toml") -Raw) `
+  -replace 'max_escalations_per_task = \d+', 'max_escalations_per_task = 1' `
+  -replace 'expert_timeout_sec = \d+', 'expert_timeout_sec = 900'
+[IO.File]::WriteAllText((Join-Path $relayDir "relay.toml"), $cfg, (New-Object System.Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText((Join-Path $relayDir ".gitignore"), "*`n", (New-Object System.Text.UTF8Encoding($false)))
 Push-Location $Target
 try {
   git init -q

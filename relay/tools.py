@@ -643,6 +643,27 @@ def orchestrator_issue(args: dict) -> dict:
     raise ToolError("action must be list, report or update")
 
 
+def orchestrator_audit(args: dict) -> dict:
+    from . import audit  # imported late: it imports mcp_server for the tool definitions
+    ws = args.get("workspace")
+    if not ws:
+        raise ToolError("workspace is required")
+    return audit.audit(Path(os.path.abspath(ws)))
+
+
+def orchestrator_index(args: dict) -> dict:
+    from . import kindex
+    ws = args.get("workspace")
+    if not ws:
+        raise ToolError("workspace is required")
+    w = Path(os.path.abspath(ws))
+    if (args.get("action") or "outline") == "lookup":
+        if not args.get("query"):
+            raise ToolError("query is required for lookup")
+        return kindex.lookup(w, args["query"], int(args.get("limit") or 10))
+    return kindex.outline(w, int(args.get("depth") or 2))
+
+
 def orchestrator_observe(args: dict) -> dict:
     ws, store, cfg = _ctx(args)
     tid = store.active_task_id()
@@ -761,4 +782,6 @@ TOOLS = {
     "orchestrator_runs": orchestrator_runs,
     "orchestrator_issue": orchestrator_issue,
     "orchestrator_observe": orchestrator_observe,
+    "orchestrator_audit": orchestrator_audit,
+    "orchestrator_index": orchestrator_index,
 }

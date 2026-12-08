@@ -344,5 +344,56 @@ class ObserveTests(WorkspaceBase):
         self.assertEqual(s["tool_output"]["by_tool"].get("shell"), None)
 
 
+
+class AuditTests(WorkspaceBase):
+    def test_audit_flags_size_duplicates_conflicts_and_stale_refs(self):
+        from relay import audit
+        home = Path(os.environ["CODEX_HOME"])
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "config.toml").write_text('service_tier = "default"\nproject_doc_max_bytes = 400\n',
+                                          encoding="utf-8")
+        (home / "AGENTS.md").write_text("- Always reply in Chinese to the user in every message.\n"
+                                        "- Run the full test suite before you finish any task.\n", encoding="utf-8")
+        self.write("AGENTS.md", "- Never reply in Chinese to the user in every message.\n"
+                                "- Run the full test suite before you finish any task.\n"
+                                "- Call relay_escalate when stuck; notes are in `docs/missing-file.md`.\n"
+                                + "padding line for size\n" * 30)
+        r = audit.audit(self.ws, home)
+        proj = next(f for f in r["instructions"] if f["scope"] == "project")
+        self.assertTrue(proj["over_limit"])
+        self.assertTrue(any("run the full test suite" in d["text"] for d in r["duplicates"]))
+        self.assertTrue(any("Chinese" in c["a"] and "Chinese" in c["b"] for c in r["possible_conflicts"]))
+        refs = {x["ref"] for x in r["stale_references"]}
+        self.assertIn("relay_escalate", refs)
+        self.assertIn("docs/missing-file.md", refs)
+        self.assertEqual(r["speed_tier"]["configured"], "default")
+        self.assertEqual(r["own_injection"]["changed_since_last_audit"], "first audit")
+        self.assertEqual(audit.audit(self.ws, home)["own_injection"]["changed_since_last_audit"], False)
+        self.assertIn("unknown", r["measured_injection"])
+
+
+class IndexTests(WorkspaceBase):
+    def test_lookup_returns_line_ranges_and_follows_file_changes(self):
+        from relay import kindex
+        self.write("README.md", "# Proj\n\n## Install\nstep 1\nstep 2\n\n## Usage\nrun it\n")
+        r = kindex.lookup(self.ws, "install")
+        self.assertEqual(r["hits"][0]["lines"], "3-6")
+        self.assertIn("README.md", r["refreshed"]["added"])
+        self.assertEqual(kindex.lookup(self.ws, "install")["refreshed"], {})
+        self.write("README.md", "# Proj\n\n## Usage\nrun it\n\n## Install\nstep 1\n")
+        r = kindex.lookup(self.ws, "install")
+        self.assertEqual(r["refreshed"]["updated"], ["README.md"])
+        self.assertEqual(r["hits"][0]["lines"], "6-7")
+        Path(self.ws, "README.md").unlink()
+        r = kindex.lookup(self.ws, "install")
+        self.assertEqual(r["refreshed"]["removed"], ["README.md"])
+        self.assertEqual(r["hits"], [])
+
+    def test_code_fences_are_not_headings(self):
+        from relay import kindex
+        self.write("NOTES.md", "# A\n```\n# not a heading\n```\n## B\n")
+        self.assertEqual(len(kindex.outline(self.ws, 3)["files"]["NOTES.md"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -147,6 +147,24 @@ SCHEMAS = {
                                  "description": "task (default): since the active task started; thread: whole log."}},
         "required": ["workspace"],
     },
+    "orchestrator_audit": {
+        "description": "Read-only audit of what Codex sends on every turn: speed tier, instruction files (size, "
+                       "over the project-doc limit), skill descriptions, duplicated lines, possible conflicting "
+                       "rules, stale references, and this plugin's own instruction/tool size. Changes nothing.",
+        "properties": {"workspace": WS},
+        "required": ["workspace"],
+    },
+    "orchestrator_index": {
+        "description": "Map of the project's own Markdown docs (headings with line ranges, kept current by file "
+                       "hash). outline: list sections; lookup: find sections for a topic, then read only those "
+                       "lines instead of whole files.",
+        "properties": {"workspace": WS,
+                       "action": {"type": "string", "enum": ["outline", "lookup"]},
+                       "query": {"type": "string"},
+                       "depth": {"type": "integer", "description": "outline: heading depth (default 2)."},
+                       "limit": {"type": "integer"}},
+        "required": ["workspace"],
+    },
 }
 
 

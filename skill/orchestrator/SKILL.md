@@ -66,6 +66,17 @@ resumes the same task (step 1); do not start a new task for each message.
 - Review findings that are not test failures: `orchestrator_issue` `report` (a finding already
   reported returns the same id), then `update` with evidence when fixed.
 
+### Reading less
+
+- Project docs: `orchestrator_index` `lookup` with a topic returns file + line ranges (kept current
+  by file hash); read only those lines instead of whole README/docs files. Read a file you already
+  read again only if it changed.
+- Keep the model and reasoning effort the thread started with. Switching either mid-thread makes
+  the next request resend the whole conversation without the prompt cache (measured: ~10% cache
+  hit after a switch vs ~99.5% without); use an escalation for a harder part instead.
+- `orchestrator_audit` reports oversized, duplicated, conflicting or stale instructions and skill
+  descriptions. Run it when the user asks about context or cost; it changes nothing.
+
 ## 3. When to escalate
 
 `orchestrator_start` returns `escalation_mode` (default `eager`). The `expert_check` rule in step 1

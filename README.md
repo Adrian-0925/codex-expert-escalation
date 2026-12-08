@@ -166,6 +166,9 @@ python -m relay.settings auto-approve on
 - **观察**：`orchestrator_observe`，以及 `orchestrator_finish` 报告里的"Observation"一节。只读解析线程的会话日志，字节、估算 token、实际 token、账户额度百分比分开列，拿不到的写 unknown。会单独列出升级期间执行线程自己的请求和轮询。
 - **跑测试的包装命令**：`orchestrator_start` 返回 `run_wrapper`，例如 `python -X utf8 <插件目录>\orchestrator_run.py --step <步骤> -- python -m unittest -v`。命令完整执行，原始日志存到 `.relay/runs/<run_id>/`；每个失败和错误完整显示，其余输出原样显示，只省掉通过的测试行和进度点。认不出的格式、解析失败、日志存不下时原样透传。用 `orchestrator_runs` 搜索或展开原始日志。
 - **失败记录**：同一个失败测试始终是同一个编号。区分"代码没改就重跑""改了代码但失败一样""换了策略""有新证据"，没有新证据的重复达到阈值就建议诊断、换策略或升级。不会自动标记成功。审查发现用 `orchestrator_issue`，重复报告返回原编号。
+- **配置与上下文审计**：`orchestrator_audit`（或 `python -m relay.audit <项目目录>`）。只读检查：速度档位、指令文件大小和是否超限、实际注入的内容、技能描述总量、重复、可能冲突的规则、过时引用、本插件注入内容是否变了。
+- **项目文档索引**：`orchestrator_index`。给项目 Markdown 文档建"标题 → 行号"索引，按文件哈希自动失效重建，线程只读需要的几行。
+- **切换成本**：`scripts/routing_cost.py` 统计会话日志。实测中途换模型或推理强度后，下一次请求的缓存命中中位数只有约 10%（不换时约 99.5%），所以线程开始时就选定模型和强度，难点交给专家，主线程不换。
 - 第一版只适配 Python `unittest`。
 
 ## 已知限制

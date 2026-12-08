@@ -169,12 +169,16 @@ tool_timeout_sec = $ToolTimeoutSec
 
 # 4. native expert agent (also replaces the relay-era agent if one is installed)
 $OldAgent = Join-Path $CodexHome "agents\relay_expert.toml"
-if ($WithNativeAgent -or (Test-Path $OldAgent)) {
-  $AgentDst = Join-Path $CodexHome "agents\orchestrator_expert.toml"
+$AgentDst = Join-Path $CodexHome "agents\orchestrator_expert.toml"
+if ($WithNativeAgent -or (Test-Path $OldAgent) -or (Test-Path $AgentDst)) {
   if ($DryRun) { Write-Host "[dry-run] would copy orchestrator_expert.toml -> $AgentDst" } else {
     New-Item -ItemType Directory -Force (Split-Path $AgentDst) | Out-Null
-    if (Test-Path $AgentDst) { Copy-Item $AgentDst "$AgentDst.bak-$Stamp" }
-    Copy-Item (Join-Path $Repo "agents\orchestrator_expert.toml") $AgentDst -Force
+    $AgentSrc = Join-Path $Repo "agents\orchestrator_expert.toml"
+    # Back up only a file that differs from the shipped one (step 5 re-applies the user's models).
+    if ((Test-Path $AgentDst) -and ((Get-FileHash $AgentDst).Hash -ne (Get-FileHash $AgentSrc).Hash)) {
+      Copy-Item $AgentDst "$AgentDst.bak-$Stamp"
+    }
+    Copy-Item $AgentSrc $AgentDst -Force
     Write-Host "Installed custom agent: $AgentDst"
     if (Test-Path $OldAgent) {
       Move-Item $OldAgent "$OldAgent.bak-$Stamp"
@@ -187,7 +191,7 @@ if ($WithNativeAgent -or (Test-Path $OldAgent)) {
 if ($DryRun) { Write-Host "[dry-run] would create $CodexHome\orchestrator\orchestrator.toml if missing" } else {
   $cfg = (Invoke-Settings @("init-config")).config_path
   Write-Host "Settings: $cfg (check the model names in it)"
-  if (-not $WithNativeAgent -and (Test-Path (Join-Path $CodexHome "agents\orchestrator_expert.toml"))) {
+  if (Test-Path $AgentDst) {
     # keep the agent's model in step with the settings file
     $roles = (Invoke-Settings @("status")).roles
     Invoke-Settings @("set-expert", $roles.expert_model, $roles.expert_reasoning_effort) | Out-Null

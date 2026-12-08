@@ -18,7 +18,7 @@ Codex Desktop 线程（执行模型，例如 gpt-6.2-sol）
 orchestrator_escalate ── 生成结构化交接文件（8 节 + 当前 diff + 命令记录）
   │               检查预算、防递归、单写者
   ▼
-专家（例如 gpt-6.2-astra/high，`codex exec` 独立进程，同一工作区）
+专家（例如 gpt-6.2-astra/max，`codex exec` 独立进程，同一工作区）
   │  只解决这一个子问题：直接打补丁或给出决定/诊断，并跑验证
   ▼
 结构化结果（status、改动、验证、handback.next_steps / verify_commands / replan_if）
@@ -65,17 +65,31 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 
 ## 从 Codex Desktop 发起
 
+**插件开着就是 orchestrator 模式（0.4.0 起）。** 不用输入 `$orchestrator`：
+
 1. 在 Desktop 打开你的项目，模型选择器里选执行模型（默认配置假设是 `gpt-6.2-sol`，档位 medium）。
-2. 在输入框输入 `$orchestrator`，从技能补全中选中 Orchestrator，然后写任务，例如：
-   `$orchestrator 修复 parser 在空输入时崩溃的问题，验收：python -m pytest tests/test_parser.py 全部通过`
-3. 线程会先调用 `orchestrator_start`，之后自行工作；需要专家时调用 `orchestrator_escalate`（这一步会等待专家完成，期间不要在该工作区手动改文件）。
+2. 直接写任务，例如：`修复 parser 在空输入时崩溃的问题，验收：python -m pytest tests/test_parser.py 全部通过`。
+   只要任务会改代码或文件，线程就按 orchestrator 方式做，并会说一声"正在用 orchestrator 模式"；纯提问、解释、不改东西的审查不会启用。
+3. 线程会先调用 `orchestrator_status` / `orchestrator_start`，之后自行工作；需要专家时调用 `orchestrator_escalate`（这一步会等待专家完成，期间不要在该工作区手动改文件）。
 4. 结束时线程会调用 `orchestrator_finish`，并在回复里给出专家处理了哪些部分、验证结果和用量。
 
-中断后在同一项目里再次 `$orchestrator 继续`，会从 `.relay/` 里的记录接着做。
+- 想在某个对话里不用它：直接说"这次不用 orchestrator"。想全部停用：关掉插件开关（见下节）。
+- 输入 `$orchestrator` 仍然有效，可以在模型没自动启用时手动指定。
+- 中断后在同一项目里接着说"继续"，会从 `.relay/` 里的记录接着做。
+
+实现方式：skill 设为允许自动调用（`allow_implicit_invocation: true`），描述写成"改代码或文件的任务默认使用"；MCP 服务的说明开头写明"默认开启"。Codex 只给模型看服务说明的前约 250 个字符，所以这条规则放在最前面（用 `codex debug prompt-input` 离线渲染确认过，模型能看到这两处）。**模型是否每次都会自动启用，由模型自己判断，还没有用真实任务验证过。**
 
 ## 开关
 
-**推荐：Codex 自带的插件开关。** 「设置 → Integrations → Plugins」里的 **Codex Orchestrator** 开关**即时生效**，不用重启。已在 Desktop 26.1201.5006.0 上实测：关掉后右上角提示插件已停用（"... plugin disabled"），新对话里输入 `$` 补全里就没有它了；打开后提示 "enabled"，`$orchestrator` 立刻回到补全里。它写的就是 `config.toml` 里的 `[plugins."orchestrator@codex-orchestrator"] enabled`。
+**推荐：Codex 自带的插件开关。** 开 = orchestrator 模式自动生效，关 = Codex 恢复原样。「设置 → Integrations → Plugins」里的 **Codex Orchestrator** 开关**即时生效**，不用重启。已在 Desktop 26.1201.5006.0 上实测：关掉后右上角提示插件已停用（"... plugin disabled"），新对话里输入 `$` 补全里就没有它了；打开后提示 "enabled"，`$orchestrator` 立刻回到补全里。它写的就是 `config.toml` 里的 `[plugins."orchestrator@codex-orchestrator"] enabled`。
+
+**工具免确认（可选）。** Desktop 新建的 Work 对话输入框旁没有审批模式（Ask for approval / Approve for me / Full access）选择，每次调用 orchestrator 工具都会弹 "Allow once"，弹窗里最多只能选"本对话允许"。要让所有对话都不再弹，运行：
+
+```powershell
+python -m relay.settings auto-approve on
+```
+
+它只改本插件自己的 MCP 服务：`[plugins."orchestrator@codex-orchestrator".mcp_servers.orchestrator] default_tools_approval_mode = "approve"`（`off` 改回 Codex 默认的 `auto`），命令执行、文件修改和其他插件的审批不受影响，重启 Desktop 后生效。注意：打开后 `orchestrator_escalate` 启动专家（消耗订阅额度）也不再询问；专家不比当前线程强时本来就会跳过。
 
 ## 专家模型与重启（控制面板）
 
@@ -103,15 +117,35 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 | 段 | 键 | 默认 | 说明 |
 |---|---|---|---|
 | roles | executor_model / executor_reasoning_effort | gpt-6.2-sol / medium | 执行模型就是 Desktop 线程本身，此处仅用于告知和报告，不强制 |
-| roles | expert_model / expert_reasoning_effort | gpt-6.2-astra / high | 专家模型，由命令行参数固定 |
+| roles | expert_model / expert_reasoning_effort | gpt-6.2-astra / max | 专家模型，由命令行参数固定 |
+| roles | model_order | ["gpt-6.2-sol", "gpt-6.2-astra"] | 从弱到强；线程和专家用不同模型时据此判断谁更强 |
+| expert | require_stronger_than_thread | true | 专家不比当前线程强时跳过升级（见下） |
+| expert | escalation_mode | eager | 什么时候找专家：`eager` 积极，`balanced` 先自己做（见下） |
 | budget | max_escalations_per_task | 2 | 用完后返回 stop_and_report |
-| budget | max_failed_verifications_per_step | 2 | 第 2 次失败建议升级（与 Antigravity 公开的"失败两次"一致） |
+| budget | max_failed_verifications_per_step | 2 | balanced 模式下第 2 次失败建议升级（与 Antigravity 公开的"失败两次"一致）；eager 模式第 1 次就建议 |
 | budget | max_records_per_task / expert_timeout_sec | 200 / 1200 | 防失控 |
 | expert | backend | exec | `exec` 或 `native`（Desktop 子 agent） |
 | expert | codex_command | auto | 自动找 Desktop 内置的最新 codex.exe，其次 PATH |
 | usage | read_rate_limits | true | 开始/升级前后/结束时读取订阅限额百分比（不调用模型） |
 
 两个角色配成同一模型同一档位时，升级直接返回 `single_model`，即单模型运行。
+
+**什么时候找专家（`escalation_mode`）。** 默认 `eager`，即积极找专家。实测发现，只说"只能靠猜时再升级"，能力强的执行模型会把难的部分（例如只用标准库算 Unicode 终端列宽）自己做完，从不升级。所以 eager 模式下：
+
+- `orchestrator_start` 会提醒线程：写代码前先看每一步有没有难点，有的话（或拿不准时）先把这一块交给专家，不要先自己试。难点包括：细节多的算法和边界情况（文本与 Unicode、日期时区、浮点、解析）、并发、安全与鉴权、别人依赖的数据格式或公开接口、性能、不熟悉的库或协议，以及用户没定的方案选择。
+- 第 1 次验证失败，`orchestrator_record` 就建议升级；只有一眼能看出的小错（拼写、漏导入、路径）才让线程自己改。
+- 只把难的核心交给专家，不把整个功能交出去。线程先把难点拆成单独一步，只请专家写最小的那块（例如一个签名给定的辅助函数，或一个方案决定），并在 `notes` 里写明其余部分自己来写。普通循环、接线、参数、输入输出、格式、报错信息、测试和验证都由线程做。交给专家的说明里也要求它只做核心、验证适可而止（几个有针对性的用例，不做穷举）。实测原因：第一版把整个 `wrap_text` 交给了专家，专家还穷举核对了两万多组输入，一次用掉约 31% 的 5 小时额度。
+- 日常的修改、接线、写测试和跑验证仍由线程自己做；每个任务最多升级 `max_escalations_per_task` 次。
+
+改成 `balanced` 就恢复先自己做、失败两次再升级。无论哪种模式，"不会降级升级"的规则都优先：线程不比专家弱时不会升级。eager 会多用专家额度。
+
+**不会"降级升级"。** 开始任务和每次升级前，服务器读取当前线程实际在用的模型和推理档位，再和专家比较。来源：Codex 每次调用工具时附带的 `_meta["x-codex-turn-metadata"]` 里的 `model` / `reasoning_effort`（Codex Desktop 26.1201 实测，Work 线程也有）；没有时再用 `codex app-server` 的只读 `thread/read` 按线程 id 查本地线程（Desktop 的 Work 线程不在本地线程库里，查不到）。比较规则：
+
+- 同一模型：专家档位必须更高才升级（例如线程是 gpt-6.2-astra / max、专家是 gpt-6.2-astra / xhigh 或 max，就不升级）。
+- 不同模型：按 `model_order` 排位，专家排位更高才升级。
+- 读不到或无法比较（`unknown`）：照常允许升级，并在回复里说明原因。
+
+不升级时返回 `skipped_not_stronger`，不启动专家，也不占预算；`orchestrator_start` 的回复里 `expert_check` 会提前说明。
 
 ## 记录与用量
 

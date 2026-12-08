@@ -110,6 +110,11 @@ def status() -> dict:
     plugin = _plugin_entry(cfg)
     plugin_on = plugin is not None and plugin[1].get("enabled", True) is not False
     mode = "both" if (plugin and direct) else "plugin" if plugin else "direct" if direct else None
+    approvals = []
+    if plugin:
+        approvals.append(((plugin[1].get("mcp_servers") or {}).get(name) or {}).get("default_tools_approval_mode"))
+    if server is not None:
+        approvals.append(server.get("default_tools_approval_mode"))
     if mode == "plugin":
         enabled = plugin_on
     elif mode == "direct":
@@ -124,6 +129,8 @@ def status() -> dict:
         "plugin_enabled": plugin_on,
         "server_enabled": server_on,
         "skill_enabled": skill_on,
+        # Orchestrator's own tools run without an approval prompt in every thread
+        "auto_approve": bool(approvals) and all(a == AUTO_APPROVE for a in approvals),
         "legacy": _legacy(cfg, home),
         "roles": dict(load(None).roles),
         "config_path": str(config_toml()),
@@ -179,6 +186,32 @@ def set_enabled(on: bool, cmd: list[str] | None = None) -> dict:
     with codex_cli.AppServer(_codex_cmd(cmd)) as srv:
         if st["mode"] in ("direct", "both"):
             srv.request("skills/config/write", {"path": str(skill_path()), "enabled": on})
+        srv.request("config/batchWrite", {"edits": edits, "reloadUserConfig": True})
+    return status()
+
+
+AUTO_APPROVE = "approve"  # Codex tool approval modes: auto (Codex default) | prompt | writes | approve
+
+
+def set_auto_approve(on: bool, cmd: list[str] | None = None) -> dict:
+    """Let Orchestrator's own MCP tools run without an approval prompt ("approve"), or go back to
+    Codex's default ("auto"). Only this plugin's tools are affected; commands, file edits outside
+    the sandbox and other plugins keep their usual approvals. Takes effect when Codex next starts.
+
+    Note: with this on, orchestrator_escalate starts the expert (and uses plan quota) without asking."""
+    st = status()
+    if not st["installed"]:
+        raise RuntimeError("Orchestrator is not installed; run scripts\\install.ps1 first")
+    mode = AUTO_APPROVE if on else "auto"
+    name = _server_name()
+    edits = []
+    if st["mode"] in ("plugin", "both"):
+        edits.append({"keyPath": f"plugins.{st['plugin_id']}.mcp_servers.{name}.default_tools_approval_mode",
+                      "mergeStrategy": "upsert", "value": mode})
+    if st["mode"] in ("direct", "both"):
+        edits.append({"keyPath": f"mcp_servers.{name}.default_tools_approval_mode",
+                      "mergeStrategy": "upsert", "value": mode})
+    with codex_cli.AppServer(_codex_cmd(cmd)) as srv:
         srv.request("config/batchWrite", {"edits": edits, "reloadUserConfig": True})
     return status()
 
@@ -354,15 +387,18 @@ def _set_toml_keys_top(path: Path, values: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """`python -m relay.settings status | install-plugin [source] | uninstall-plugin | init-config
-    | set-expert <model> <effort>`"""
+    | set-expert <model> <effort> | auto-approve on|off`"""
     import sys
     args = sys.argv[1:] if argv is None else argv
-    commands = ("status", "install-plugin", "uninstall-plugin", "init-config", "set-expert")
-    if not args or args[0] not in commands or (args[0] == "set-expert" and len(args) != 3):
+    commands = ("status", "install-plugin", "uninstall-plugin", "init-config", "set-expert", "auto-approve")
+    if (not args or args[0] not in commands or (args[0] == "set-expert" and len(args) != 3)
+            or (args[0] == "auto-approve" and (len(args) != 2 or args[1] not in ("on", "off")))):
         print(main.__doc__)
         return 2
     if args[0] == "set-expert":
         out = set_expert(args[1], args[2])
+    elif args[0] == "auto-approve":
+        out = set_auto_approve(args[1] == "on")
     elif args[0] == "install-plugin":
         out = install_plugin(args[1] if len(args) > 1 else REPO_ROOT)
     elif args[0] == "uninstall-plugin":

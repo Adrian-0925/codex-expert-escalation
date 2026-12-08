@@ -18,7 +18,7 @@
 | 独立 Codex CLI（npm） | 0.171.0（与内置版本不同；本项目调用的是 Desktop 内置版本） |
 | 登录 | ChatGPT 订阅登录 |
 | Python / Git | 3.13 / 2.54 |
-| 默认角色 | executor = gpt-6.2-sol / medium；expert = gpt-6.2-astra / high（来自本机模型目录，可在配置中更换） |
+| 默认角色 | executor = gpt-6.2-sol / medium；expert = gpt-6.2-astra / max（来自本机模型目录，可在配置中更换） |
 
 ## 2. 项目位置
 
@@ -54,6 +54,9 @@
 - 安装/卸载脚本（备份、校验、失败自动还原）、演示任务与准备脚本
 - 打包成 Codex 插件（0.2.0）：仓库根目录即插件和插件源 `codex-relay`；`install.ps1` 默认按插件安装，并迁移旧的直接注册；设置移到 `~/.codex/relay/relay.toml`；专家进程用 `-c plugins.relay@codex-relay.enabled=false` 关掉插件。Desktop 实测：「设置 → Plugins」里出现 Codex Relay，开关即时生效（`$relay` 补全随之出现或消失），插件的 MCP 服务能加载 6 个工具
 - 改名为 Codex Orchestrator（0.3.0）：`install.ps1` 自动迁移 0.2.0 的安装（卸载旧插件和插件源、换 agent、换快捷方式、复制设置）；旧设置文件里的旧名字在读取时自动换新。Desktop 实测：重启后 Plugins 里是「Codex Orchestrator · codex-orchestrator」，没有残留的 Codex Relay；`$orch` 补全出现「Orchestrator … From Orchestrator」一条；插件 MCP 服务加载 6 个 `orchestrator_*` 工具。改名后的开关即时生效没有重测（机制不变，0.2.0 时测过）
+- 自动模式（0.4.0）：插件开着时，改代码的任务默认走 orchestrator（MCP 服务说明 + skill 描述 + `allow_implicit_invocation`）；`codex debug prompt-input` 确认模型能看到这两段
+- 不降级升级（0.4.0）：从工具调用自带的 `x-codex-turn-metadata`（`model`、`reasoning_effort`）读线程实际的模型和推理档位，读不到再用只读 `thread/read`（Desktop 的 Work 线程不在本地线程库，`thread/list` 查不到，已实测）；专家不比线程强时返回 `skipped_not_stronger`，不启动专家、不扣预算。同模型比档位，不同模型按 `roles.model_order`；读不到时照常允许。默认专家改为 gpt-6.2-astra / max。Desktop 实测（线程 gpt-6.2-astra / max）：初版用 `thread/list` 读不到 Work 线程，判为 unknown，仍升级了一次。改用调用元数据后复测（2026-12-08，Chat 和 Work 合并后的新线程，gpt-6.2-astra / max，英文提问）：账本记 `escalation_skipped_not_stronger`，没有 `escalation_started`；线程没有另开子代理代替专家，自己设计了边界用例，6 个测试通过。orchestrator 工具调用没有弹出批准，输入框旁的「Approve for me」也在；回复是中文（来自 `~/.codex/AGENTS.md` 的语言规则）。同日不点名复测（gpt-6.2-sol / medium，普通中文需求，不提 orchestrator 和专家，任务是只用标准库算终端列宽，含组合符、零宽连接 emoji、肤色、国旗）：线程自己按技能调用 `orchestrator_start`、记录 5 条、`orchestrator_finish`，账本完整；一次做对、没有失败验证，所以没有升级（`escalations` 为空，专家用量 0），14 个测试通过，抽查 13 个难例全对。线程自动升级到专家在 Desktop 里还没有出现过
+- 积极升级（`expert.escalation_mode`，默认 `eager`）：所有者要求尽量用专家。`orchestrator_start` 的 `next` 里列出难点类型，要求有难点或拿不准时先交给专家、不要先自己试；第 1 次验证失败 `orchestrator_record` 就返回 `escalate`（一眼可见的小错除外）。线程不比专家弱、或预算用完时不提示。`balanced` 恢复旧行为。模式记在任务 `state.json` 里，任务中途改配置不影响已开始的任务。已重装到插件缓存。Desktop 实测（2026-12-08，gpt-6.2-sol / medium，普通中文需求，不提专家：只用标准库按显示宽度折行，含中英混排、emoji 序列、组合符、行首禁则、强制换行）：开始 13 秒后线程自己升级（`hard_subproblem`，步骤「实现 Unicode 断行」，deliverable patch）；专家 astra / max 跑了 871 秒，输入 321,968 token（其中缓存 290,944），输出 32,089（推理 26,419），状态 solved，改了 wordtools.py；线程接手补了 7 个测试，21 个测试通过，抽查 7 个难例正确。5 小时额度 51% → 82%（期间几乎全是专家）。线程最后的回复没带 `orchestrator_finish` 的用量行。问题：线程的计划只有「实现 Unicode 断行」「添加测试并验证」两步，把整个函数交给了专家（专家还穷举核对了 23,405 组输入），不符合「难的给专家、简单的自己做」。已改：eager 提示和技能要求只交难的核心（最小的一块，例如一个辅助函数或一个决定），在 `notes` 写明自己做的部分；专家说明（`expert_protocol.md`）要求只做核心、验证适可而止。改后还没在 Desktop 测
 
 ## 5. 实际执行过的验证与结果
 

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from relay import settings  # noqa: E402
 
-EFFORT_LABEL = {"low": "低", "medium": "中", "high": "高", "xhigh": "极高"}
+EFFORT_LABEL = {"low": "低", "medium": "中", "high": "高", "xhigh": "极高", "max": "最高", "ultra": "超高"}
 
 
 def effort_text(e: str) -> str:
@@ -156,7 +156,7 @@ class Panel:
             "这里的开关要在 Codex Desktop 重启后才生效（点右边「重启 Codex」）。",
             "专家模型保存后，对之后新开始的 orchestrator 任务生效，不用重启。",
             "执行模型就是 Codex 对话右下角选的模型，在 Codex 里直接换。",
-            "使用：在 Codex 的 Work 输入框输入 $orchestrator，从补全里选 Orchestrator，再写任务。",
+            "使用：插件开着时，在 Codex 的 Work 里直接写改代码的任务就会自动用 orchestrator 模式；也可以输入 $orchestrator 手动指定。",
             "设置文件：" + st.get("config_path", ""),
         ]
         self.note_var.set("\n".join(lines))

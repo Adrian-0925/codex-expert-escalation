@@ -6,6 +6,7 @@ Behaviour is driven by environment variables:
   FAKE_EXPERT_EDIT=path::text  file the "expert" writes (relative to -C)
   FAKE_ARGV_LOG=path           append argv + prompt length as JSON
   FAKE_APPSERVER_LOG=path      append app-server requests (method + params) as JSON
+  FAKE_THREAD=model/effort     thread/list and thread/read report one Desktop thread running this
 """
 
 import json
@@ -46,6 +47,20 @@ def app_server():
                                "primary": {"usedPercent": 100 if reached else 42, "windowDurationMins": 10080,
                                            "resetsAt": 1},
                                "secondary": None}}}), flush=True)
+        elif msg.get("method") in ("thread/list", "thread/read"):
+            spec = os.environ.get("FAKE_THREAD")
+            params = msg.get("params") or {}
+            thread = None
+            if spec:
+                model, _, effort = spec.partition("/")
+                thread = {"id": params.get("threadId") or "t-fake", "cwd": params.get("cwd") or os.getcwd(),
+                          "model": model, "reasoningEffort": effort or None, "updatedAt": 1,
+                          "parentThreadId": None, "agentRole": None}
+            result = ({"data": [thread] if thread else [], "nextCursor": None} if msg["method"] == "thread/list"
+                      else {"thread": thread or {}})
+            print(json.dumps({"id": msg["id"], "result": result}), flush=True)
+        elif "id" in msg:
+            print(json.dumps({"id": msg["id"], "error": {"code": -32601, "message": "not in fake"}}), flush=True)
 
 
 def exec_mode(argv):

@@ -52,7 +52,11 @@ DEFAULTS: dict = {
         "executor_model": "gpt-6.2-sol",
         "executor_reasoning_effort": "medium",
         "expert_model": "gpt-6.2-astra",
-        "expert_reasoning_effort": "high",
+        "expert_reasoning_effort": "max",
+        # Weakest to strongest. Used only when the thread and the expert run different
+        # models: escalation is skipped when the thread's model ranks at or above the expert's.
+        # Same model: the reasoning efforts are compared instead.
+        "model_order": ["gpt-6.2-sol", "gpt-6.2-astra"],
     },
     "budget": {
         "max_escalations_per_task": 2,
@@ -74,6 +78,13 @@ DEFAULTS: dict = {
         "native_agent_type": "orchestrator_expert",
         # Name under which this server is registered in config.toml; disabled for the expert.
         "mcp_server_name": "orchestrator",
+        # Skip an escalation when the Desktop thread already runs a model/effort at least as
+        # strong as the expert (read from Codex: thread/read or thread/list, read-only).
+        "require_stronger_than_thread": True,
+        # "eager": hand hard parts to the expert before trying them, and escalate on the first
+        #          real failed verification. "balanced": try first, escalate after two failures
+        #          or when a step clearly needs it. The escalation budget applies either way.
+        "escalation_mode": "eager",
         "extra_args": [],
     },
     "context": {

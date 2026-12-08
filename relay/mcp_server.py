@@ -7,15 +7,18 @@ import sys
 import threading
 import traceback
 
-from . import __version__
+from . import __version__, strength
 from .tools import DELIVERABLES, REASONS, TOOLS, ToolError
 
 PROTOCOL_VERSION = "2025-06-18"
 
+# Codex shows the model only about the first 250 characters of this text (in the tool list, then
+# "..."), so the rule that switches orchestrator mode on comes first and is kept short.
 INSTRUCTIONS = (
-    "Codex Orchestrator keeps a task ledger and hands one hard sub-problem at a time to a stronger expert model. "
-    "Use these tools only when the `orchestrator` skill is active or the user asks for orchestrator mode. "
-    "Always pass `workspace` as the absolute path of the project root."
+    "ON by default: for any task that edits code or files, follow the `orchestrator` skill without being "
+    "asked (orchestrator_status, then orchestrator_start). Skip pure questions or if the user opts out. "
+    "Pass `workspace` = absolute project root. "
+    "Codex Orchestrator keeps a task ledger and hands one hard sub-problem at a time to a stronger expert model."
 )
 
 WS = {"type": "string", "description": "Absolute path of the project root (the thread's working directory)."}
@@ -23,7 +26,7 @@ STRS = {"type": "array", "items": {"type": "string"}}
 
 SCHEMAS = {
     "orchestrator_start": {
-        "description": "Start (or resume) a orchestrator task in this workspace. Returns the roles, budgets and, when "
+        "description": "Start (or resume) an orchestrator task in this workspace. Returns the roles, budgets and, when "
                        "resuming, the saved plan, records and escalations.",
         "properties": {
             "workspace": WS,
@@ -149,7 +152,10 @@ class Server:
 
     def _call(self, mid, params: dict) -> None:
         name = params.get("name")
-        args = params.get("arguments") or {}
+        args = dict(params.get("arguments") or {})
+        # internal, not part of the tool schema: who is calling, for the expert-strength check
+        args["_thread_id"] = strength.thread_id_from_call(params)
+        args["_thread_from_call"] = strength.thread_from_call(params)
         fn = TOOLS.get(name)
         if fn is None:
             self.send({"id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}})

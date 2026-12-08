@@ -3,4 +3,4 @@ interface:
   short_description: "Executor model works; expert model takes hard sub-problems"
   default_prompt: "Use $orchestrator for this task."
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true

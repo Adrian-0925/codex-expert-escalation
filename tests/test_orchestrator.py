@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from relay import tools  # noqa: E402
+from relay import strength, tools  # noqa: E402
 from relay.state import Store  # noqa: E402
 
 FAKE = str(ROOT / "tests" / "fake_codex.py")
@@ -25,6 +25,7 @@ def git(ws, *args):
 class RelayTestBase(unittest.TestCase):
     backend = "exec"
     extra_cfg = ""
+    escalation_mode = ""  # empty = the default (eager)
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="relay-test-")
@@ -47,7 +48,8 @@ class RelayTestBase(unittest.TestCase):
         os.environ["RELAY_CONFIG"] = str(cfg)
         os.environ["FAKE_ARGV_LOG"] = self.argv_log
         os.environ["FAKE_EXPERT_EDIT"] = "calc.py::def f(x):\n    return x + 1\n"
-        for k in ("FAKE_QUOTA", "FAKE_EXPERT_MODE", "RELAY_ROLE", "RELAY_CODEX_COMMAND"):
+        for k in ("FAKE_QUOTA", "FAKE_EXPERT_MODE", "RELAY_ROLE", "RELAY_CODEX_COMMAND", "FAKE_THREAD",
+                  "CODEX_THREAD_ID"):
             os.environ.pop(k, None)
 
     def tearDown(self):
@@ -76,11 +78,71 @@ class RelayTestBase(unittest.TestCase):
         return tools.orchestrator_escalate(args)
 
 
-class ExecBackendTests(RelayTestBase):
+class BalancedModeTests(RelayTestBase):
+    escalation_mode = "balanced"
+
     def test_second_failure_advises_escalation(self):
-        self.start()
+        out = self.start()
+        self.assertEqual(out["escalation_mode"], "balanced")
+        self.assertNotIn("eager", out["next"])
         self.assertEqual(self.fail()["action"], "continue")
         self.assertEqual(self.fail()["action"], "escalate")
+
+
+class EagerModeTests(RelayTestBase):
+    """Default mode: hard parts go to the expert up front, first real failure escalates."""
+
+    def test_default_is_eager_and_start_says_to_escalate_hard_parts_first(self):
+        out = self.start()
+        self.assertEqual(out["escalation_mode"], "eager")
+        self.assertIn("Escalation mode is eager", out["next"])
+        self.assertIn("do not try it first", out["next"])
+        self.assertIn("never the whole feature", out["next"])
+        self.assertIn("You keep the easy parts", out["next"])
+        self.assertIn("Escalations left for this task: 2", out["next"])
+        state = tools.orchestrator_status({"workspace": self.ws})
+        self.assertEqual(json.loads(Path(self.ws, ".relay", "tasks", state["task_id"], "state.json")
+                                    .read_text(encoding="utf-8"))["escalation_mode"], "eager")
+
+    def test_expert_is_told_to_do_only_the_hard_core(self):
+        self.start()
+        out = self.escalate(reason="hard_subproblem", notes="I will write the loop and the tests.")
+        handoff = Path(out["handoff_path"]).read_text(encoding="utf-8")
+        self.assertIn("do the hard core only", handoff)
+        self.assertIn("not exhaustive searches", handoff)
+        self.assertIn("I will write the loop and the tests.", handoff)
+
+    def test_first_failure_advises_escalation_except_obvious_slips(self):
+        self.start()
+        r = self.fail()
+        self.assertEqual(r["action"], "escalate")
+        self.assertIn("obvious slip", r["advice"])
+        self.assertEqual(self.fail()["action"], "escalate")
+
+    def test_no_escalation_advice_once_budget_is_used(self):
+        self.start()
+        self.escalate(); self.escalate()
+        self.assertEqual(self.fail()["action"], "continue")
+        self.assertEqual(self.fail()["action"], "stop_and_report")
+        resumed = self.start()
+        self.assertTrue(resumed["resumed"])
+        self.assertNotIn("Escalation mode is eager", resumed["next"])
+
+    def test_not_stronger_thread_gets_no_eager_prompt(self):
+        meta = {"x-codex-turn-metadata": {"model": "gpt-6.2-astra", "reasoning_effort": "max"}}
+        out = self.start(_thread_from_call=strength.thread_from_call({"_meta": meta}))
+        self.assertEqual(out["expert_check"]["verdict"], "not_stronger")
+        self.assertNotIn("Escalation mode is eager", out["next"])
+
+    def test_resume_repeats_the_eager_prompt(self):
+        self.start()
+        resumed = self.start()
+        self.assertTrue(resumed["resumed"])
+        self.assertEqual(resumed["escalation_mode"], "eager")
+        self.assertIn("Escalation mode is eager", resumed["next"])
+
+
+class ExecBackendTests(RelayTestBase):
 
     def test_escalation_runs_expert_and_records_everything(self):
         self.start()
@@ -246,6 +308,98 @@ class SingleModelTests(RelayTestBase):
         self.assertFalse(Path(self.argv_log).exists())
 
 
+class ExpertStrengthTests(RelayTestBase):
+    """Never hand work to an expert that is not stronger than what the Desktop thread runs."""
+    extra_cfg = ('[roles]\nexecutor_model = "gpt-6.2-sol"\nexpert_model = "gpt-6.2-astra"\n'
+                 'expert_reasoning_effort = "xhigh"\nmodel_order = ["gpt-6.2-sol", "gpt-6.2-astra"]\n')
+
+    call_params: dict = {}
+
+    def desktop_turn(self, model, effort):
+        """What Codex Desktop attaches to each MCP tools/call (shape seen with Desktop 26.1201)."""
+        self.call_params = {"_meta": {"threadId": "t-desktop", "x-codex-turn-metadata": {
+            "thread_id": "t-desktop", "requested_model_slug": model + "-wm", "model": model,
+            "reasoning_effort": effort, "mainline_thinking_effort": effort}}}
+
+    def _inject(self, kw):
+        # the same two internal arguments relay/mcp_server.py adds to every tool call
+        kw.setdefault("_thread_id", strength.thread_id_from_call(self.call_params))
+        kw.setdefault("_thread_from_call", strength.thread_from_call(self.call_params))
+        return kw
+
+    def start(self, **kw):
+        return super().start(**self._inject(kw))
+
+    def escalate(self, **kw):
+        return super().escalate(**self._inject(kw))
+
+    def test_thread_on_expert_model_at_higher_effort_is_not_downgraded(self):
+        self.desktop_turn("gpt-6.2-astra", "max")  # expert is gpt-6.2-astra / xhigh
+        started = self.start()
+        self.assertEqual(started["expert_check"]["verdict"], "not_stronger")
+        self.assertIn("orchestrator_escalate will skip", started["next"])
+        out = self.escalate()
+        self.assertEqual(out["status"], "skipped_not_stronger")
+        self.assertEqual(out["action"], "continue_yourself")
+        self.assertIn("do not spawn a sub-agent", out["advice"])  # Desktop once worked around a skip that way
+        self.assertIn("gpt-6.2-astra / max", out["tell_user"])
+        self.assertIn("do not spawn a sub-agent", started["next"])
+        self.assertEqual(out["expert_check"]["thread"]["source"], "MCP call metadata (x-codex-turn-metadata)")
+        self.assertFalse(Path(self.argv_log).exists())  # no expert process
+        st = tools.orchestrator_status({"workspace": self.ws})
+        self.assertEqual(st["escalations_remaining"], 2)
+
+    def test_same_model_same_effort_is_not_an_upgrade(self):
+        self.desktop_turn("gpt-6.2-astra", "xhigh")
+        self.start()
+        self.assertEqual(self.escalate()["status"], "skipped_not_stronger")
+
+    def test_same_model_lower_effort_escalates(self):
+        self.desktop_turn("gpt-6.2-astra", "high")
+        self.start()
+        self.assertEqual(self.escalate()["status"], "completed")
+
+    def test_executor_model_escalates(self):
+        self.desktop_turn("gpt-6.2-sol", "ultra")
+        self.assertEqual(self.start()["expert_check"]["verdict"], "stronger")
+        self.assertEqual(self.escalate()["status"], "completed")
+
+    def test_local_thread_read_fallback(self):
+        # no call metadata (e.g. an older CLI): read the calling thread from the local store
+        os.environ["FAKE_THREAD"] = "gpt-6.2-astra/max"
+        out = self.start(_thread_id="t-cli")
+        self.assertEqual(out["expert_check"]["verdict"], "not_stronger")
+        self.assertEqual(out["expert_check"]["thread"]["source"], "thread/read")
+
+    def test_unknown_thread_does_not_block(self):
+        self.assertEqual(self.start()["expert_check"]["verdict"], "unknown")
+        self.assertEqual(self.escalate()["status"], "completed")
+
+    def test_turn_metadata_as_json_string(self):
+        params = {"_meta": {"x-codex-turn-metadata": json.dumps({"model": "gpt-6.2-astra",
+                                                                  "reasoning_effort": "max"})}}
+        got = strength.thread_from_call(params)
+        self.assertEqual((got["model"], got["reasoning_effort"]), ("gpt-6.2-astra", "max"))
+        self.assertIsNone(strength.thread_from_call({"_meta": {"x-codex-turn-metadata": {}}}))
+
+    def test_compare_rules(self):
+        order = ["gpt-6.2-sol", "gpt-6.2-astra"]
+        self.assertEqual(strength.compare("gpt-6.2-astra", "max", "gpt-6.2-astra", "max", order)["verdict"],
+                         "not_stronger")
+        self.assertEqual(strength.compare("gpt-6.2-astra", "max", "gpt-6.2-astra", "ultra", order)["verdict"],
+                         "stronger")
+        self.assertEqual(strength.compare("gpt-6.2-astra", "low", "gpt-6.2-sol", "ultra", order)["verdict"],
+                         "not_stronger")
+        self.assertEqual(strength.compare("other-model", "low", "gpt-6.2-astra", "max", order)["verdict"], "unknown")
+        self.assertEqual(strength.compare(None, None, "gpt-6.2-astra", "max", order)["verdict"], "unknown")
+
+    def test_thread_id_from_mcp_call(self):
+        self.assertEqual(strength.thread_id_from_call({"_meta": {"x-codex-turn-metadata": {"thread_id": "t1"}}}), "t1")
+        self.assertEqual(strength.thread_id_from_call({"_meta": {"threadId": "t2"}}), "t2")
+        os.environ["CODEX_THREAD_ID"] = "t3"
+        self.assertEqual(strength.thread_id_from_call({}), "t3")
+
+
 class NativeBackendTests(RelayTestBase):
     backend = "native"
 
@@ -290,6 +444,37 @@ class McpProtocolTests(RelayTestBase):
                                  "orchestrator_start", "orchestrator_status"])
         self.assertFalse(replies[3]["result"]["isError"])
         self.assertTrue(replies[4]["result"]["isError"])
+
+    def test_turn_metadata_reaches_the_check_over_stdio(self):
+        """Desktop's x-codex-turn-metadata on tools/call decides the expert check end to end."""
+        meta = {"threadId": "t-desk", "x-codex-turn-metadata": {"model": "gpt-6.2-astra", "reasoning_effort": "max"}}
+        start = {"workspace": self.ws, "goal": "g", "acceptance_criteria": ["c"], "plan": ["fix-f"]}
+        esc = {"workspace": self.ws, "reason": "explicit_request", "step": "fix-f",
+               "question": "Please write the unit tests for f in calc.py",
+               "deliverable": "patch", "completed": [], "failed_attempts": [], "blockers": "b",
+               "relevant_files": ["calc.py"], "verification_commands": ["python -c 0"]}
+        msgs = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+             "params": {"name": "orchestrator_start", "arguments": start, "_meta": meta}},
+        ]
+        p = subprocess.Popen([sys.executable, str(ROOT / "orchestrator_mcp.py")], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        p.stdin.write("\n".join(json.dumps(m) for m in msgs) + "\n")
+        p.stdin.flush()
+        first = [json.loads(p.stdout.readline()) for _ in range(2)]  # start must finish before escalate
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                  "params": {"name": "orchestrator_escalate", "arguments": esc, "_meta": meta}}) + "\n")
+        out, _ = p.communicate(timeout=60)
+        replies = {r["id"]: r for r in first + [json.loads(x) for x in out.splitlines()]}
+        started = json.loads(replies[2]["result"]["content"][0]["text"])
+        self.assertEqual(started["expert_check"]["verdict"], "not_stronger")
+        text = replies[3]["result"]["content"][0]["text"]
+        self.assertFalse(replies[3]["result"]["isError"], text)
+        escalated = json.loads(text)
+        self.assertEqual(escalated["status"], "skipped_not_stronger")
+        self.assertFalse(Path(self.argv_log).exists())
 
     def test_full_flow_over_stdio(self):
         """start -> 2 failed verifications -> escalate (expert subprocess) -> pass -> finish, all via MCP."""
@@ -443,6 +628,20 @@ class SettingsTests(unittest.TestCase):
             "edits": [{"keyPath": "plugins.orchestrator@codex-orchestrator.enabled", "mergeStrategy": "upsert", "value": True}],
             "reloadUserConfig": True}}])
 
+    def test_auto_approve_only_touches_the_plugin_server(self):
+        self.plugin_config(enabled=True)
+        self.assertFalse(self.settings.status()["auto_approve"])
+        self.settings.set_auto_approve(True)
+        self.assertEqual(self.requests(), [{"method": "config/batchWrite", "params": {
+            "edits": [{"keyPath": "plugins.orchestrator@codex-orchestrator.mcp_servers.orchestrator"
+                                  ".default_tools_approval_mode", "mergeStrategy": "upsert", "value": "approve"}],
+            "reloadUserConfig": True}}])
+        (self.home / "config.toml").write_text(
+            '[plugins."orchestrator@codex-orchestrator"]\nenabled = true\n\n'
+            '[plugins."orchestrator@codex-orchestrator".mcp_servers.orchestrator]\n'
+            'default_tools_approval_mode = "approve"\n', encoding="utf-8")
+        self.assertTrue(self.settings.status()["auto_approve"])
+
     def test_both_registrations_are_reported_and_switched_together(self):
         self.codex_config(extra='\n[plugins."orchestrator@codex-orchestrator"]\nenabled = true\n')
         self.assertEqual(self.settings.status()["mode"], "both")
@@ -542,6 +741,22 @@ class PluginLayoutTests(unittest.TestCase):
             self.assertIsNone(config.running_plugin_id())
         finally:
             config.REPO_ROOT = saved
+
+    def test_auto_mode_is_visible_to_the_model(self):
+        """Plugin on = orchestrator mode on: the skill may be picked without $orchestrator, and the
+        server's rule fits in the ~250 characters of instructions Codex shows the model."""
+        from relay.mcp_server import INSTRUCTIONS
+        policy = (ROOT / "skill" / "orchestrator" / "agents" / "openai.yaml").read_text(encoding="utf-8")
+        self.assertIn("allow_implicit_invocation: true", policy)
+        skill = (ROOT / "skill" / "orchestrator" / "SKILL.md").read_text(encoding="utf-8")
+        description = skill.split("description:", 1)[1].split("\n", 1)[0]
+        self.assertIn("automatically, without being asked", description)
+        self.assertIn("Not for pure questions", description)
+        visible = INSTRUCTIONS[:250]
+        for needle in ("ON by default", "`orchestrator` skill", "orchestrator_start", "pure questions", "workspace"):
+            self.assertIn(needle, visible)
+        expert = (ROOT / "agents" / "orchestrator_expert.toml").read_text(encoding="utf-8")
+        self.assertIn("does not apply to you", expert)
 
     def test_expert_disables_the_plugin(self):
         from relay import config, expert

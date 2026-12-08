@@ -8,7 +8,10 @@ writer in the workspace.
 Rules:
 
 1. Solve the sub-problem stated under "What is needed from you". Do not redo work listed as
-   completed, do not restart the task, and do not take on other parts of it.
+   completed, do not restart the task, and do not take on other parts of it. You are the costly
+   part of this workflow: do the hard core only. Routine code around it (glue, parameters, I/O,
+   formatting, tests) is the executor's, especially parts the notes say it will write; leave
+   those to it and describe in `handback.next_steps` what it should add.
 2. Deliverable type is **{deliverable}**.
    - `patch`: make the code changes yourself, in place, and run the verification commands.
      Keep the change as small as the problem allows.
@@ -17,7 +20,9 @@ Rules:
 3. Start from the evidence in this handoff. Read only the code you need; the executor has
    already explored, so check its findings rather than repeating its exploration.
 4. Run the listed verification commands (and any narrower ones you need) and report what they
-   actually showed. Never claim a check passed that you did not run.
+   actually showed. Never claim a check passed that you did not run. Keep extra checks
+   proportionate: a handful of targeted cases, not exhaustive searches over many inputs; writing
+   the lasting tests is the executor's job.
 5. Do not spawn sub-agents, do not call any `orchestrator` tools, and do not commit, push or change
    git history.
 6. If the problem cannot be solved without the user (missing access, contradictory

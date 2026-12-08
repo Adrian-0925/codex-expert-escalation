@@ -7,7 +7,7 @@ import os
 import threading
 from pathlib import Path
 
-from . import codex_cli, expert, handoff, usage_hook
+from . import codex_cli, expert, handoff, strength, usage_hook
 from . import config as cfgmod
 from . import workspace as wsmod
 from .state import Store, now, workspace_lock
@@ -17,6 +17,29 @@ _running_guard = threading.Lock()
 
 REASONS = ["repeated_failure", "wrong_assumption", "design_decision", "hard_subproblem", "explicit_request"]
 DELIVERABLES = ["patch", "decision", "diagnosis"]
+ESCALATION_MODES = ("eager", "balanced")
+
+# Seen in Desktop: with only "escalate when you would be guessing", a capable executor did a
+# hard Unicode-width step itself and never escalated. Eager mode makes the hand-off the default
+# for hard parts instead of a last resort.
+EAGER_GUIDE = (
+    "Escalation mode is eager: the user wants the expert used for the hard parts. Before you write "
+    "code for a step, check whether it has a hard part: a subtle algorithm or tricky edge cases (text "
+    "and Unicode, dates and time zones, floating point, parsing), concurrency or races, security or "
+    "auth, data formats or public APIs others depend on, performance, an unfamiliar library or "
+    "protocol, or a choice between approaches the user did not settle. If it does, or you are unsure, "
+    "do not try it first: escalate the hard part now (reason hard_subproblem or design_decision, "
+    "deliverable patch for code, decision for a choice). Escalate only the hard core, never the whole "
+    "feature: split it into its own plan step, ask for the smallest piece that holds the difficulty "
+    "(for example one helper with a given signature, or a decision), and list in `notes` the parts you "
+    "will write yourself. You keep the easy parts: plain loops and glue code, parameters, I/O, "
+    "formatting, error messages, tests and verification. Escalations left for this task: {left}."
+)
+
+
+def _escalation_mode(cfg, state: dict | None = None) -> str:
+    mode = (state or {}).get("escalation_mode") or cfg.expert.get("escalation_mode", "eager")
+    return mode if mode in ESCALATION_MODES else "eager"
 
 
 class ToolError(Exception):
@@ -64,6 +87,22 @@ def _quota_blocked(rl: dict | None) -> bool:
     if not rl or "error" in rl:
         return False
     return rl.get("ordinary_usage_allowed") is False or bool(rl.get("limit_reached"))
+
+
+def _expert_check(cfg, ws: str, roles: dict, args: dict) -> dict:
+    """Is the expert stronger than what this Desktop thread runs? (see relay/strength.py)"""
+    return strength.check(cfg, ws, roles, args.get("_thread_id"), args.get("_thread_from_call"))
+
+
+# Seen in Desktop: after a skip, the thread spawned its own sub-agent as a stand-in "expert".
+NO_WORKAROUND = ("Do not work around this: do not spawn a sub-agent, start another model or session, or run "
+                 "`codex exec` to act as the expert. This thread is already at least as strong as the expert, "
+                 "so it does the step itself.")
+
+
+def _thread_label(chk: dict) -> str:
+    t = chk.get("thread") or {}
+    return " / ".join(x for x in (t.get("model"), t.get("reasoning_effort")) if x) or "a model"
 
 
 def _key(ws: str, esc_id: str) -> str:
@@ -133,6 +172,14 @@ def orchestrator_start(args: dict) -> dict:
                 out["warning"] = (f"Escalation {interrupted} was interrupted before it returned. The expert may have "
                                   "left partial edits: inspect `git status`/`git diff` before continuing.")
             out["next"] = "Resumed the existing task. Continue from its plan and records; do not restart finished steps."
+            chk = _expert_check(cfg, ws, state["roles"], args)
+            out["expert_check"] = chk
+            out["escalation_mode"] = mode = _escalation_mode(cfg, state)
+            if chk["verdict"] == "not_stronger":
+                out["next"] += (" Note: " + chk["why"] + ". Escalating would be a downgrade, so orchestrator_escalate "
+                                "will skip it; do the hard parts yourself. " + NO_WORKAROUND)
+            elif mode == "eager" and _budget_left(state) > 0:
+                out["next"] += " " + EAGER_GUIDE.format(left=_budget_left(state))
             return out
         if active:
             old = store.load(active)
@@ -151,7 +198,7 @@ def orchestrator_start(args: dict) -> dict:
             "workspace": ws, "goal": goal, "acceptance_criteria": acc,
             "constraints": list(args.get("constraints") or []), "plan": list(args.get("plan") or []),
             "roles": dict(cfg.roles), "budget": dict(cfg.budget), "backend": cfg.expert["backend"],
-            "config_source": cfg.source,
+            "escalation_mode": _escalation_mode(cfg), "config_source": cfg.source,
             "steps": {}, "records": [], "escalations": [], "in_flight": None,
             "rate_limits_at_start": rl, "rate_limits_at_finish": None,
             "expert_usage_totals": {"runs": 0, "seconds": 0.0, "input_tokens": 0, "cached_input_tokens": 0,
@@ -161,10 +208,19 @@ def orchestrator_start(args: dict) -> dict:
         store.set_active(tid)
         store.ledger({"event": "task_started", "task_id": tid, "roles": cfg.roles, "backend": cfg.expert["backend"]})
         out = {"resumed": False, **_summary(state), "budget": state["budget"], "backend": state["backend"],
-               "rate_limits": rl}
+               "escalation_mode": state["escalation_mode"], "rate_limits": rl}
         out["next"] = (f"Task started. This thread is the executor; it should be running "
                        f"{cfg.roles['executor_model']} (set in the Desktop model picker). Work the plan yourself. "
-                       "Record each verification with orchestrator_record. Escalate only per the rules.")
+                       "Record each verification with orchestrator_record.")
+        chk = _expert_check(cfg, ws, state["roles"], args)
+        out["expert_check"] = chk
+        if chk["verdict"] == "not_stronger":
+            out["next"] += (" Note: " + chk["why"] + ". Escalating would be a downgrade, so orchestrator_escalate "
+                            "will skip it; do the hard parts yourself. " + NO_WORKAROUND)
+        elif state["escalation_mode"] == "eager" and _budget_left(state) > 0:
+            out["next"] += " " + EAGER_GUIDE.format(left=_budget_left(state))
+        else:
+            out["next"] += " Escalate only per the rules."
         if _quota_blocked(rl):
             out["warning"] = "The ChatGPT plan reports its Codex rate limit as reached; expert runs will be refused until it resets."
         return out
@@ -200,8 +256,15 @@ def orchestrator_record(args: dict) -> dict:
             st["done"] = True
         left = _budget_left(state)
         limit = int(b["max_failed_verifications_per_step"])
+        eager = _escalation_mode(cfg, state) == "eager"
         if len(state["records"]) >= int(b["max_records_per_task"]):
             action, advice = "stop_and_report", "Record limit reached for this task: stop and report progress to the user."
+        elif eager and 0 < st["failed_since_escalation"] < limit and left > 0:
+            action = "escalate"
+            advice = (f"Step '{rec['step']}' failed verification (escalation mode: eager). If the output shows an "
+                      "obvious slip you can see the fix for (typo, missing import, wrong path), fix it and rerun. "
+                      "Otherwise do not try another approach yourself: call orchestrator_escalate now with "
+                      "reason=repeated_failure (or wrong_assumption), the failing command and its output.")
         elif st["failed_since_escalation"] >= limit:
             if left > 0:
                 action = "escalate"
@@ -264,6 +327,16 @@ def orchestrator_escalate(args: dict) -> dict:
             return {"status": "single_model", "action": "continue_yourself",
                     "advice": "executor and expert roles map to the same model and effort; there is no stronger "
                               "model to hand off to, so continue the work yourself."}
+        chk = _expert_check(cfg, ws, roles, args)
+        if chk["verdict"] == "not_stronger":
+            store.ledger({"event": "escalation_skipped_not_stronger", "task_id": state["task_id"],
+                          "thread": chk.get("thread"), "expert_model": roles["expert_model"],
+                          "expert_reasoning_effort": roles.get("expert_reasoning_effort")})
+            return {"status": "skipped_not_stronger", "action": "continue_yourself", "expert_check": chk,
+                    "advice": chk["why"] + ". Handing off would not be an upgrade, so no expert was started and no "
+                              "budget was used. Continue this step yourself. " + NO_WORKAROUND,
+                    "tell_user": ("This thread already runs " + _thread_label(chk) + ", which is at least as strong as "
+                                  "the expert, so I am doing this step myself instead of handing it off.")}
         esc_id = f"E{len(state['escalations']) + 1}"
         task_dir = store.task_dir(state["task_id"])
         esc = {"id": esc_id, "started_at": now(), "backend": cfg.expert["backend"],

@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Orchestrator mode. This thread does the task itself on the everyday executor model and hands only specific hard sub-problems to a stronger expert model through the `orchestrator` MCP tools, then continues from the expert's handback. Use only when the user invokes $orchestrator or asks for orchestrator mode.
+description: Default way of working while this plugin is enabled. Use it automatically, without being asked, for any task that edits code or files in a project (bug fixes, features, refactors, tests, config changes); also when the user invokes $orchestrator. Not for pure questions, explanations or reviews that change nothing, and not when the user says not to. This thread does the work on the everyday executor model and hands only specific hard sub-problems to a stronger expert model through the orchestrator MCP tools, then continues from the expert's handback.
 ---
 
 # Orchestrator mode (executor workflow)
@@ -12,6 +12,14 @@ it changes the outcome, without either of you redoing the other's work.
 
 Always pass `workspace` = the absolute path of the project root you are working in.
 
+## 0. When this applies
+
+While the plugin is enabled this is the default for every task that edits code or files, whether
+or not the user typed `$orchestrator`. Say once, briefly, that you are working in orchestrator mode.
+Do not use it for questions, explanations or reviews that change nothing, and stop using it in this
+thread if the user says so. A follow-up message in the same thread that continues the same work
+resumes the same task (step 1); do not start a new task for each message.
+
 ## 1. Start or resume
 
 1. Call `orchestrator_status`. If a task is active and it matches the user's request, resume it:
@@ -22,6 +30,12 @@ Always pass `workspace` = the absolute path of the project root you are working 
    obviously not running the executor model, tell the user once (the Desktop model picker
    controls it) and continue.
 3. If the reply carries a `warning` (rate limit reached, interrupted escalation), act on it first.
+4. Read `expert_check` in the reply. `not_stronger` means this thread already runs a model and
+   effort at least as strong as the expert (for example the expert's own model at the same or
+   a higher effort): escalating would be a downgrade, so do the hard parts yourself and tell the
+   user once. Even if the user asked for "the expert", this thread already is it: never spawn a
+   sub-agent, start another model or session, or run `codex exec` as a stand-in expert.
+   `unknown` means the check could not decide; escalation stays allowed.
 
 ## 2. Work and record
 
@@ -34,11 +48,36 @@ Always pass `workspace` = the absolute path of the project root you are working 
 
 ## 3. When to escalate
 
-Handle small deviations yourself: a moved path, a missing import, a typo, a flaky rerun.
-The first failed attempt at a step is yours to fix. Escalate with `orchestrator_escalate` when:
+`orchestrator_start` returns `escalation_mode` (default `eager`). The `expert_check` rule in step 1
+comes first: when the thread is not weaker than the expert, nothing is escalated in either mode.
 
-- `repeated_failure`: the same verification has failed twice (orchestrator_record says `escalate`).
-  Do not try a third approach first.
+**Eager** (the default; the user wants the expert used for hard parts):
+
+- Before writing code for a step, check it for a hard part: a subtle algorithm or tricky edge
+  cases (text and Unicode, dates and time zones, floating point, parsing), concurrency or races,
+  security or auth, data formats or public APIs others depend on, performance, an unfamiliar
+  library or protocol, or a choice between approaches the user did not settle.
+- If it has one, or you are not sure, escalate that part **before** trying it yourself
+  (`hard_subproblem` with `deliverable: "patch"`, or `design_decision` with `"decision"`). Being
+  able to write a plausible version yourself is not a reason to skip the expert.
+- Escalate only the hard core, never the whole feature. Split it into its own plan step and ask
+  for the smallest piece that holds the difficulty: one helper with a stated signature, or a
+  decision. Say in `notes` which parts you will write yourself. The easy parts stay with you:
+  plain loops and glue code, parameters, I/O, formatting, error messages, tests, verification.
+  Example: for "wrap text by display width", the expert writes the function that splits text
+  into unbreakable units and applies the line-start punctuation rule; you write the line-filling
+  loop, newline handling, trailing-space trimming and the tests.
+- On the first failed verification, `orchestrator_record` returns `escalate`: fix it yourself only
+  if the output shows an obvious slip (typo, missing import, wrong path); otherwise escalate.
+- Keep routine edits, wiring, tests and verification yourself, and stay within the budget
+  (`escalations_remaining`); spend it on the hardest parts first.
+
+**Balanced**: handle small deviations yourself; the first failed attempt at a step is yours to fix.
+
+In both modes, escalate with `orchestrator_escalate` when:
+
+- `repeated_failure`: orchestrator_record says `escalate` (balanced: the same verification has
+  failed twice). Do not try another approach first.
 - `wrong_assumption`: something the plan relied on is missing or behaves differently.
 - `design_decision`: you would have to pick between approaches with real consequences
   (data format, public API, concurrency model) that the user or plan did not settle.
@@ -65,6 +104,10 @@ need to explore: precise `question`, `completed` work, `failed_attempts` with wh
     instead of improvising.
   - `stop_and_report`: stop; tell the user what is done, what is blocked, and the expert's
     `open_questions`.
+  - `continue_yourself` (status `single_model` or `skipped_not_stronger`): no expert ran and no
+    budget was used, because the expert would not be stronger than this thread. Continue the
+    step yourself; do not retry the escalation, and do not spawn a sub-agent or another model
+    instead. Tell the user the `tell_user` sentence when the reply has one.
   - `inspect_then_decide`: the expert produced no usable result. Check `git status` / `git diff`
     for partial edits, then continue if you can, otherwise report. Do not resend the same question.
   - `continue_yourself` / `continue_yourself_or_stop` (single-model setup or plan rate limit

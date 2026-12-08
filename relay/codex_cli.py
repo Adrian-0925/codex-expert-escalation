@@ -11,6 +11,8 @@ import sys
 import threading
 from pathlib import Path
 
+from . import __version__
+
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 
@@ -123,7 +125,7 @@ class AppServer:
             return msg.get("result") or {}
 
     def __enter__(self):
-        self.request("initialize", {"clientInfo": {"name": "codex-orchestrator", "version": "0.3.0"}})
+        self.request("initialize", {"clientInfo": {"name": "codex-orchestrator", "version": __version__}})
         self._send({"method": "initialized"})
         return self
 

@@ -1,0 +1,348 @@
+"""Tests for the quota-optimisation layer: unittest adapter, run wrapper, issue tracking, observation."""
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from relay import issues, observe, run_cli, runs, tools, unittest_adapter  # noqa: E402
+
+PY = sys.executable
+
+
+def git(ws, *a):
+    subprocess.run(["git", "-C", str(ws), *a], check=True, capture_output=True)
+
+
+# Fixture suite: one pass, one skip, one failure with a subtest, one error, one warning.
+SUITE = textwrap.dedent('''
+    import unittest, warnings
+
+    class T(unittest.TestCase):
+        def test_ok(self):
+            self.assertEqual(1, 1)
+
+        @unittest.skip("not on this platform")
+        def test_skip(self):
+            pass
+
+        def test_fail(self):
+            for n in (1, 2):
+                with self.subTest(n=n):
+                    self.assertEqual(n, 1, "n should be one")
+
+        def test_error(self):
+            warnings.warn("old api", DeprecationWarning)
+            raise KeyError("missing")
+''')
+
+
+class AdapterTests(unittest.TestCase):
+    def run_suite(self, src, *args):
+        d = tempfile.mkdtemp(prefix="adapter-")
+        self.addCleanup(shutil.rmtree, d, True)
+        Path(d, "test_x.py").write_text(src, encoding="utf-8")
+        p = subprocess.run([PY, "-W", "always", "-m", "unittest", *args], cwd=d, capture_output=True, text=True)
+        return p.stdout + p.stderr, p.returncode
+
+    def test_detect(self):
+        self.assertTrue(unittest_adapter.detect(["python", "-m", "unittest", "-v"]))
+        self.assertTrue(unittest_adapter.detect([PY, "-X", "utf8", "-m", "unittest"]))
+        self.assertFalse(unittest_adapter.detect(["python", "-m", "pytest"]))
+        self.assertFalse(unittest_adapter.detect(["python", "script.py", "-m", "unittest"]))
+
+    def test_verbose_failures_errors_skips_and_warnings_are_all_kept(self):
+        text, code = self.run_suite(SUITE, "-v")
+        r = unittest_adapter.parse(text, code)
+        self.assertTrue(r["ok"], r.get("why"))
+        self.assertEqual((r["ran"], r["failures"], r["errors"], r["skipped"], r["passed"]), (4, 1, 1, 1, 1))
+        kinds = sorted(b["kind"] for b in r["failures_detail"])
+        self.assertEqual(kinds, ["ERROR", "FAIL"])
+        fail = next(b for b in r["failures_detail"] if b["kind"] == "FAIL")
+        self.assertIn("n should be one", fail["text"])
+        self.assertIn("Traceback", fail["text"])
+        self.assertEqual(fail["subtest"], "n=2")
+        err = next(b for b in r["failures_detail"] if b["kind"] == "ERROR")
+        self.assertEqual(err["exception"], "KeyError")
+        self.assertEqual(r["skipped_detail"][0]["reason"], "not on this platform")
+        self.assertTrue(any(w["category"] == "DeprecationWarning" for w in r["warnings"]))
+        self.assertIn("test_x.T.test_ok", r["passed_test_ids"])
+
+    def test_quiet_run_is_parsed_without_names(self):
+        text, code = self.run_suite(SUITE)
+        r = unittest_adapter.parse(text, code)
+        self.assertTrue(r["ok"], r.get("why"))
+        self.assertFalse(r["verbose"])
+        self.assertEqual(len(r["failures_detail"]), 2)
+
+    def test_ok_and_no_tests(self):
+        text, code = self.run_suite("import unittest\nclass T(unittest.TestCase):\n    def test_a(self): pass\n")
+        self.assertEqual(unittest_adapter.parse(text, code)["status"], "passed")
+        text, code = self.run_suite("x = 1\n")
+        r = unittest_adapter.parse(text, code)
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["status"], "no_tests")
+
+    def test_untrustworthy_output_is_refused(self):
+        self.assertFalse(unittest_adapter.parse("hello\nworld\n", 0)["ok"])
+        mismatch = ("F\n" + "=" * 70 + "\nFAIL: t (m.T.t)\n" + "-" * 70 + "\nAssertionError: x\n\n"
+                    + "-" * 70 + "\nRan 1 test in 0.001s\n\nFAILED (failures=2)\n")
+        r = unittest_adapter.parse(mismatch, 1)
+        self.assertFalse(r["ok"])
+        self.assertIn("summary says", r["why"])
+        two = "Ran 1 test in 0.1s\n\nOK\nRan 1 test in 0.1s\n\nOK\n"
+        self.assertFalse(unittest_adapter.parse(two, 0)["ok"])
+
+    def test_exit_code_wins_over_ok(self):
+        r = unittest_adapter.parse("-" * 70 + "\nRan 1 test in 0.0s\n\nOK\n", 3)
+        self.assertEqual(r["status"], "failed_exit_code")
+
+
+class WorkspaceBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="quota-")
+        self.ws = Path(self.tmp, "ws")
+        self.ws.mkdir()
+        git(self.ws, "init", "-q")
+        git(self.ws, "config", "user.email", "t@example.invalid")
+        git(self.ws, "config", "user.name", "t")
+        self.write("calc.py", "def f(x):\n    return x\n")
+        self.write("test_calc.py", "import unittest, calc\n\nclass T(unittest.TestCase):\n"
+                   "    def test_f(self):\n        self.assertEqual(calc.f(1), 2)\n"
+                   + "".join(f"    def test_ok_{i}(self):\n        pass\n" for i in range(60)))
+        git(self.ws, "add", ".")
+        git(self.ws, "commit", "-q", "-m", "init")
+        self.env = dict(os.environ)
+        os.environ["CODEX_HOME"] = str(Path(self.tmp, "codex-home"))
+        os.environ["RELAY_CONFIG"] = str(Path(self.tmp, "none.toml"))
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.env)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, name, text):
+        Path(self.ws, name).write_text(text, encoding="utf-8")
+
+    def wrap(self, *cmd, opts=()):
+        buf = io.StringIO()
+        cwd = os.getcwd()
+        os.chdir(self.ws)
+        try:
+            with redirect_stdout(buf):
+                code = run_cli.main([*opts, "--", *cmd])
+        finally:
+            os.chdir(cwd)
+        return code, buf.getvalue()
+
+
+class RunWrapperTests(WorkspaceBase):
+    def test_structured_view_keeps_failure_and_raw_log(self):
+        code, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertEqual(code, 1)
+        self.assertIn("ran 61, passed 60, failures 1", out)
+        self.assertIn("FAIL: test_f", out)
+        self.assertIn("AssertionError: 1 != 2", out)
+        self.assertNotIn("test_ok_5 (", out)  # passing tests are reduced to a count
+        run_id = out.split("[orchestrator run ", 1)[1].split(" ", 1)[0]
+        raw = (self.ws / ".relay" / "runs" / run_id / "raw.log").read_text(encoding="utf-8")
+        self.assertIn("test_ok_5 (test_calc.T.test_ok_5) ... ok", raw)
+        meta = json.loads((self.ws / ".relay" / "runs" / run_id / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["exit_code"], 1)
+        self.assertLess(meta["shown_bytes"], meta["raw_bytes"])
+        found = runs.search(self.ws, run_id, "test_ok_5 (")
+        self.assertEqual(found["matches"], 1)
+        self.assertIn("test_ok_5", found["text"])
+        self.assertIn("ok", runs.expand(self.ws, run_id, 1, 5)["text"])
+
+    def test_each_run_has_its_own_record(self):
+        self.wrap(PY, "-m", "unittest")
+        self.wrap(PY, "-m", "unittest")
+        listed = runs.list_runs(self.ws)
+        self.assertEqual(len(listed), 2)
+        self.assertNotEqual(listed[0]["run_id"], listed[1]["run_id"])
+
+    def test_unknown_command_is_passed_through_unchanged(self):
+        code, out = self.wrap(PY, "-c", "import sys; print('hello raw'); sys.exit(3)")
+        self.assertEqual(code, 3)
+        self.assertIn("raw output passed through unchanged: no adapter", out)
+        self.assertIn("hello raw", out)
+
+    def test_missing_program_passes_through(self):
+        code, out = self.wrap("definitely-not-a-program-xyz", "-m", "unittest")
+        self.assertEqual(code, 1)
+        self.assertIn("could not start", out)
+        self.assertIn("passed through unchanged", out)
+
+    def test_log_save_failure_passes_output_through(self):
+        (self.ws / ".relay").mkdir(exist_ok=True)
+        (self.ws / ".relay" / "runs").write_text("not a directory", encoding="utf-8")
+        code, out = self.wrap(PY, "-m", "unittest")
+        self.assertEqual(code, 1)
+        self.assertIn("raw log NOT saved", out)
+        self.assertIn("AssertionError", out)
+
+    def test_records_verification_in_active_task(self):
+        tools.orchestrator_start({"workspace": str(self.ws), "goal": "fix f", "acceptance_criteria": ["tests pass"],
+                                  "plan": ["fix"]})
+        code, out = self.wrap(PY, "-m", "unittest", "-v", opts=("--step", "fix"))
+        self.assertIn("recorded: step 'fix' verification fail", out)
+        st = tools.orchestrator_status({"workspace": str(self.ws)})
+        self.assertEqual(st["steps"]["fix"]["failed_verifications"], 1)
+        self.write("calc.py", "def f(x):\n    return x + 1\n")
+        code, out = self.wrap(PY, "-m", "unittest", "-v", opts=("--step", "fix"))
+        self.assertEqual(code, 0)
+        self.assertIn("now passing I1", out)
+        self.assertIn("verification pass", out)
+        self.write("calc.py", "def f(x):\n    return x + 1  # edited after the run\n")
+        fin = tools.orchestrator_finish({"workspace": str(self.ws), "outcome": "completed",
+                                         "acceptance_results": [{"criterion": "tests pass", "passed": True}]})
+        self.assertEqual(fin["verification_check"]["status"], "stale")
+        report = Path(fin["report_path"]).read_text(encoding="utf-8")
+        self.assertIn("Verification freshness: stale", report)
+
+
+class IssueTests(WorkspaceBase):
+    def test_repeat_detection_and_no_automatic_success(self):
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertIn("issues: new I1", out)
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertIn("known I1 (no_code_change)", out)
+        self.assertNotIn("advice:", out)
+        self.write("calc.py", "def f(x):\n    return x  # tweak\n")
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertIn("I1 (same_failure)", out)
+        self.assertIn("advice: I1: the same failure has come back", out)
+        self.assertEqual(issues.load(self.ws)["issues"]["I1"]["status"], "stuck")
+        self.write("calc.py", "def f(x):\n    return x * 3\n")
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertIn("I1 (new_evidence)", out)
+        self.assertEqual(issues.load(self.ws)["issues"]["I1"]["status"], "open")
+        with self.assertRaises(ValueError):
+            issues.update(self.ws, "I1", "fixed", "looks right", "x")
+        self.write("calc.py", "def f(x):\n    return x + 1\n")
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertIn("now passing I1", out)
+        self.write("calc.py", "def f(x):\n    return 0\n")
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertIn("I1 (regressed)", out)
+        self.assertNotIn("new I", out)
+
+    def test_strategy_change_is_not_a_blind_repeat(self):
+        self.wrap(PY, "-m", "unittest", "-v")
+        self.write("calc.py", "def f(x):\n    return x  # a\n")
+        _, out = self.wrap(PY, "-m", "unittest", "-v", opts=("--strategy", "check the caller instead"))
+        self.assertIn("I1 (same_failure_new_strategy)", out)
+        self.assertNotIn("advice:", out)
+
+    def test_quiet_run_does_not_confirm_a_pass(self):
+        self.wrap(PY, "-m", "unittest", "-v")
+        self.write("test_calc.py", "import unittest\nclass T(unittest.TestCase):\n    def test_g(self): pass\n")
+        _, out = self.wrap(PY, "-m", "unittest")
+        self.assertIn("a pass is not confirmed", out)
+        self.assertEqual(issues.load(self.ws)["issues"]["I1"]["status"], "open")
+
+    def test_review_findings_are_not_reported_twice(self):
+        a = tools.orchestrator_issue({"workspace": str(self.ws), "action": "report",
+                                      "title": "f ignores negative input", "evidence": "f(-1) returns -1"})
+        b = tools.orchestrator_issue({"workspace": str(self.ws), "action": "report",
+                                      "title": "F ignores negative input ", "evidence": "seen again"})
+        self.assertFalse(a["already_reported"])
+        self.assertTrue(b["already_reported"])
+        self.assertEqual(a["issue"], b["issue"])
+        with self.assertRaises(tools.ToolError):
+            tools.orchestrator_issue({"workspace": str(self.ws), "action": "update", "issue_id": a["issue"],
+                                      "status": "fixed", "evidence": ""})
+        r = tools.orchestrator_issue({"workspace": str(self.ws), "action": "update", "issue_id": a["issue"],
+                                      "status": "fixed", "evidence": "added abs() and a test"})
+        self.assertEqual(r["status"], "fixed")
+
+
+def _rollout(home: Path, thread_id: str, parent: str | None = None, source="vscode") -> Path:
+    d = home / "sessions" / "2026" / "12" / "08"
+    d.mkdir(parents=True, exist_ok=True)
+    meta = {"id": thread_id, "cli_version": "0.174.0-alpha.17", "originator": "Codex Desktop",
+            "thread_source": source, "creator_user_id": "user-SECRET", "creator_account_id": "acct-SECRET"}
+    if parent:
+        meta["parent_thread_id"] = parent
+    ev = [
+        {"timestamp": "2026-12-08T10:00:00Z", "type": "session_meta", "payload": meta},
+        {"timestamp": "2026-12-08T10:00:01Z", "type": "event_msg", "payload": {
+            "type": "thread_settings_applied", "thread_settings": {
+                "model": "gpt-6.2-sol", "reasoning_effort": "medium", "service_tier": "default"}}},
+        {"timestamp": "2026-12-08T10:00:02Z", "type": "token_usage_record", "payload": {
+            "model": "gpt-6.2-sol", "usage": {"input_tokens": 1000, "cached_input_tokens": 400,
+                                             "output_tokens": 50, "reasoning_output_tokens": 10}}},
+        {"timestamp": "2026-12-08T10:00:02Z", "type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
+            "primary": {"used_percent": 40.0, "window_minutes": 300}, "secondary": {"used_percent": 10.0},
+            "plan_type": "plus"}}},
+    ]
+    for i in range(2):
+        ev.append({"timestamp": f"2026-12-08T10:00:0{3 + i}Z", "type": "event_msg", "payload": {
+            "type": "item_completed", "item": {
+                "type": "CommandExecution", "command": ["pwsh", "-Command", "Get-Content a.py"],
+                "parsed_cmd": [{"type": "read", "path": "a.py"}], "aggregated_output": "x" * 800,
+                "exit_code": 0}}})
+    ev += [
+        {"timestamp": "2026-12-08T10:00:06Z", "type": "event_msg", "payload": {"type": "item_completed", "item": {
+            "type": "McpToolCall", "server": "orchestrator", "tool": "orchestrator_status", "status": "completed",
+            "result": {"content": [{"type": "text", "text": "{}"}]}}}},
+        {"timestamp": "2026-12-08T10:00:07Z", "type": "token_usage_record", "payload": {
+            "model": "gpt-6.2-sol", "usage": {"input_tokens": 2000, "cached_input_tokens": 1500, "output_tokens": 70}}},
+        {"timestamp": "2026-12-08T10:00:07Z", "type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
+            "primary": {"used_percent": 42.0, "window_minutes": 300}, "secondary": {"used_percent": 10.0}}}},
+        {"timestamp": "2026-12-08T10:00:08Z", "type": "event_msg", "payload": {
+            "type": "task_complete", "duration_ms": 8000}},
+    ]
+    f = d / f"rollout-2026-12-08T10-00-00-{thread_id}.jsonl"
+    f.write_text("".join(json.dumps(e) + "\n" for e in ev), encoding="utf-8")
+    return f
+
+
+class ObserveTests(WorkspaceBase):
+    def test_observation_keeps_measures_apart_and_marks_unknowns(self):
+        home = Path(os.environ["CODEX_HOME"])
+        tid = "01aaaaaa-0000-7000-8000-000000000001"
+        _rollout(home, tid)
+        _rollout(home, "01aaaaaa-0000-7000-8000-000000000002", parent=tid, source="guardian_review")
+        o = observe.observe(self.ws, tid)
+        th = o["thread"]
+        self.assertEqual(th["settings_seen"][0]["service_tier"], "default")
+        self.assertEqual(th["requests"]["total"], 2)
+        self.assertIn("unknown", th["requests"]["failed_or_retried"])
+        self.assertEqual(th["actual_tokens"]["gpt-6.2-sol"]["input_tokens"], 3000)
+        self.assertEqual(th["tool_output"]["bytes"], 1600 + len(json.dumps({"content": [{"type": "text",
+                                                                                            "text": "{}"}]})))
+        self.assertEqual(th["tool_output"]["estimated_tokens"], th["tool_output"]["bytes"] // 4)
+        self.assertEqual(th["account_quota"]["primary_delta_percent"], 2.0)
+        self.assertEqual(th["repeats"]["same_file_read_again"], {"a.py": 2})
+        self.assertEqual(th["turns"]["completed"], 1)
+        self.assertEqual(o["subagents"][0]["source"], "guardian_review")
+        self.assertNotIn("SECRET", json.dumps(o))
+
+    def test_no_log_is_unknown(self):
+        o = observe.observe(self.ws, "01bbbbbb-0000-7000-8000-000000000009")
+        self.assertIn("unknown", o["thread"])
+        self.assertIn("unknown", observe.observe(self.ws, None)["thread"])
+
+    def test_time_window(self):
+        home = Path(os.environ["CODEX_HOME"])
+        tid = "01cccccc-0000-7000-8000-000000000003"
+        f = _rollout(home, tid)
+        s = observe.summarise_rollout(f, since="2026-12-08T10:00:05+00:00")
+        self.assertEqual(s["requests"]["total"], 1)
+        self.assertEqual(s["tool_output"]["by_tool"].get("shell"), None)
+
+
+if __name__ == "__main__":
+    unittest.main()

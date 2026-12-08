@@ -156,8 +156,17 @@ python -m relay.settings auto-approve on
 用量的含义与局限：
 
 - 专家 token（input / cached / output / reasoning）来自 `codex exec --json` 事件流，属于实测值。
-- 执行模型（Desktop 线程）的 token 默认**测不到**。可选安装用量 hook：`python scripts\hooks_tool.py add`，并在 Codex 中信任它，之后报告会按模型列出请求数与 token。
+- 执行模型（Desktop 线程）的 token：从该线程自己的本机会话日志只读读取（`~/.codex/sessions/.../rollout-*-<线程id>.jsonl`），只算任务时间窗口内的部分；云端线程没有本机日志，显示 unknown。失败或重试的模型请求不在日志里，要信任可选的用量 hook（`python scripts\hooks_tool.py add`）才有。
 - 订阅限额只有百分比，覆盖账号在该窗口内的全部使用，粒度粗；token 数不等于订阅额度；本项目不计算节省比例。
+
+## 额度优化（0.5.0，第一版）
+
+不换模型、不降推理强度、不改验收要求，只减少无关输出、重复读取和无效重试。详细设计、Desktop 实测数据和"哪些已验证、哪些是候选"见 [docs/quota-optimisation.md](docs/quota-optimisation.md)。
+
+- **观察**：`orchestrator_observe`，以及 `orchestrator_finish` 报告里的"Observation"一节。只读解析线程的会话日志，字节、估算 token、实际 token、账户额度百分比分开列，拿不到的写 unknown。会单独列出升级期间执行线程自己的请求和轮询。
+- **跑测试的包装命令**：`orchestrator_start` 返回 `run_wrapper`，例如 `python -X utf8 <插件目录>\orchestrator_run.py --step <步骤> -- python -m unittest -v`。命令完整执行，原始日志存到 `.relay/runs/<run_id>/`；每个失败和错误完整显示，其余输出原样显示，只省掉通过的测试行和进度点。认不出的格式、解析失败、日志存不下时原样透传。用 `orchestrator_runs` 搜索或展开原始日志。
+- **失败记录**：同一个失败测试始终是同一个编号。区分"代码没改就重跑""改了代码但失败一样""换了策略""有新证据"，没有新证据的重复达到阈值就建议诊断、换策略或升级。不会自动标记成功。审查发现用 `orchestrator_issue`，重复报告返回原编号。
+- 第一版只适配 Python `unittest`。
 
 ## 已知限制
 

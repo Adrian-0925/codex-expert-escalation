@@ -440,8 +440,9 @@ class McpProtocolTests(RelayTestBase):
         replies = {r["id"]: r for r in map(json.loads, out.splitlines())}
         self.assertEqual(replies[1]["result"]["serverInfo"]["name"], "codex-orchestrator")
         names = sorted(t["name"] for t in replies[2]["result"]["tools"])
-        self.assertEqual(names, ["orchestrator_escalate", "orchestrator_finish", "orchestrator_handback", "orchestrator_record",
-                                 "orchestrator_start", "orchestrator_status"])
+        self.assertEqual(names, ["orchestrator_escalate", "orchestrator_finish", "orchestrator_handback",
+                                 "orchestrator_issue", "orchestrator_observe", "orchestrator_record",
+                                 "orchestrator_runs", "orchestrator_start", "orchestrator_status"])
         self.assertFalse(replies[3]["result"]["isError"])
         self.assertTrue(replies[4]["result"]["isError"])
 

@@ -14,6 +14,10 @@
 | 模型名称（gpt-6.2-sol 等） | 配置示例、文档 | 本机模型目录 | 商标/名称，非代码 | 作为可替换的配置值出现 |
 | Codex 插件清单格式（字段名与目录约定） | .codex-plugin/plugin.json、.agents/plugins/marketplace.json、.mcp.json | 参照本机已装插件的清单字段：text-to-cad（github.com/earthtojake/text-to-cad，MIT）和 Codex 自带插件源；以及 `codex app-server generate-json-schema` 生成的接口 schema | 字段名属格式约定，不是受保护的表达 | 只沿用字段名和结构，所有取值（描述、提示、颜色等）为本项目自写；未复制对方的文件、图标或文案 |
 | 插件图标 | assets/orchestrator.svg | 本项目自绘 | MIT（随本项目） | — |
+| rtk（rtk-ai/rtk）v1.3.0 | docs/quota-optimisation.md（只有设计对比） | github.com/rtk-ai/rtk | 根目录 Apache-2.0；`engine/`（以及 README 所称 `proxy/`）为 BUSL-1.1 | 只读 README 与许可证，未读、未复制任何源码；输出适配器按 Python `unittest` 的文档格式独立实现。借鉴的只是公开的设计原则（只看失败、解析失败就透传原文、不比原输出长） |
+| context-mode（mksglu/context-mode）2.0.0-next | 同上 | github.com/mksglu/context-mode | Elastic License 2.0（非开源许可证） | 只读 README 与许可证，未读、未复制源码；原文外置与按需回读为本项目独立实现（按行号读取、子串/正则搜索，无 SQLite/FTS） |
+| Codex 会话日志字段名（token_usage_record、thread_settings_applied 等） | relay/observe.py | 本机 Codex Desktop 写出的会话日志（只读） | 格式约定 | 只读取字段名与数值，不复制日志内容；账号与用户 ID 不读取进报告 |
+| Python `unittest` 输出格式 | relay/unittest_adapter.py | CPython 文档与标准库实际输出 | PSF（只依据格式，不含其代码） | 正则按格式自写 |
 
 ## 2. 刻意排除在仓库之外的材料
 

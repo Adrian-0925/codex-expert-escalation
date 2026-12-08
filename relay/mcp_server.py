@@ -54,8 +54,10 @@ SCHEMAS = {
     },
     "orchestrator_escalate": {
         "description": "Hand ONE specific sub-problem to the expert model with a structured handoff. With the exec "
-                       "backend this call blocks until the expert finishes and returns its result; do not edit files "
-                       "meanwhile. With the native backend it returns spawn settings instead.",
+                       "backend this call blocks until the expert finishes (often 5-20 minutes) and returns its "
+                       "result; do not edit files meanwhile, and if your tool runner makes you wait on it, wait with "
+                       "the longest yield it allows rather than polling every few seconds (each poll is a full model "
+                       "request). With the native backend it returns spawn settings instead.",
         "properties": {
             "workspace": WS,
             "reason": {"type": "string", "enum": REASONS},
@@ -100,6 +102,50 @@ SCHEMAS = {
                 "required": ["criterion", "passed"]}},
         },
         "required": ["workspace", "outcome", "acceptance_results"],
+    },
+    "orchestrator_runs": {
+        "description": "Read back saved command runs from the run wrapper: list recent runs, search one run's raw "
+                       "log (substring or regex, with line numbers and context), or expand a line range. Each run "
+                       "has its own id and timestamp; results from older runs are never reused.",
+        "properties": {
+            "workspace": WS,
+            "action": {"type": "string", "enum": ["list", "search", "expand"]},
+            "run_id": {"type": "string"},
+            "query": {"type": "string", "description": "search: text to find (case-insensitive)."},
+            "regex": {"type": "boolean", "description": "search: treat query as a regular expression."},
+            "context": {"type": "integer", "description": "search: lines of context around each hit (default 2)."},
+            "max_hits": {"type": "integer"},
+            "start": {"type": "integer", "description": "expand: first line number (1-based)."},
+            "count": {"type": "integer", "description": "expand: number of lines (max 2000)."},
+            "limit": {"type": "integer", "description": "list: number of runs (default 10)."},
+        },
+        "required": ["workspace", "action"],
+    },
+    "orchestrator_issue": {
+        "description": "Track review findings and failures across runs. report: record a finding (a known title "
+                       "returns the existing issue, not a new one). update: change status (fixed/wontfix need "
+                       "evidence; failing-test issues change only through runs) or log an attempt with its "
+                       "strategy. list: issues by status.",
+        "properties": {
+            "workspace": WS,
+            "action": {"type": "string", "enum": ["list", "report", "update"]},
+            "title": {"type": "string"},
+            "evidence": {"type": "string"},
+            "issue_id": {"type": "string"},
+            "status": {"type": "string", "enum": ["open", "fixed", "wontfix", "escalated", "attempt"]},
+            "strategy": {"type": "string", "description": "update/attempt: what this attempt does differently."},
+        },
+        "required": ["workspace", "action"],
+    },
+    "orchestrator_observe": {
+        "description": "Read-only consumption report for this thread from its local Codex session log: model, "
+                       "effort, speed tier, requests, actual tokens, tool output bytes (and a separate bytes/4 "
+                       "estimate), repeated commands and reads, sub-sessions, expert runs, account quota "
+                       "percentages. Missing data is reported as unknown.",
+        "properties": {"workspace": WS,
+                       "scope": {"type": "string", "enum": ["task", "thread"],
+                                 "description": "task (default): since the active task started; thread: whole log."}},
+        "required": ["workspace"],
     },
 }
 

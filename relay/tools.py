@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import os
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
-from . import codex_cli, expert, handoff, strength, usage_hook
+from . import codex_cli, expert, handoff, issues, observe, runs, strength, usage_hook
 from . import config as cfgmod
 from . import workspace as wsmod
 from .state import Store, now, workspace_lock
@@ -35,6 +36,18 @@ EAGER_GUIDE = (
     "will write yourself. You keep the easy parts: plain loops and glue code, parameters, I/O, "
     "formatting, error messages, tests and verification. Escalations left for this task: {left}."
 )
+
+
+RUN_WRAPPER = cfgmod.REPO_ROOT / "orchestrator_run.py"
+
+
+def run_wrapper_hint() -> str:
+    """How the thread runs tests through the wrapper. Fixed text per install, so it stays cache-stable."""
+    return (f'For unit tests, run: python -X utf8 "{RUN_WRAPPER}" --step <plan step> -- python -m unittest -v '
+            "(same arguments you would pass to unittest). It runs the full suite, saves the raw log, prints every "
+            "failure in full plus counts, records the verification in this task and tracks repeated failures, so "
+            "do not record that run again. Other commands: pass them after -- as well; unknown output is shown "
+            "unchanged. Read more of a raw log with orchestrator_runs.")
 
 
 def _escalation_mode(cfg, state: dict | None = None) -> str:
@@ -174,6 +187,7 @@ def orchestrator_start(args: dict) -> dict:
             out["next"] = "Resumed the existing task. Continue from its plan and records; do not restart finished steps."
             chk = _expert_check(cfg, ws, state["roles"], args)
             out["expert_check"] = chk
+            out["run_wrapper"] = run_wrapper_hint()
             out["escalation_mode"] = mode = _escalation_mode(cfg, state)
             if chk["verdict"] == "not_stronger":
                 out["next"] += (" Note: " + chk["why"] + ". Escalating would be a downgrade, so orchestrator_escalate "
@@ -208,7 +222,7 @@ def orchestrator_start(args: dict) -> dict:
         store.set_active(tid)
         store.ledger({"event": "task_started", "task_id": tid, "roles": cfg.roles, "backend": cfg.expert["backend"]})
         out = {"resumed": False, **_summary(state), "budget": state["budget"], "backend": state["backend"],
-               "escalation_mode": state["escalation_mode"], "rate_limits": rl}
+               "escalation_mode": state["escalation_mode"], "rate_limits": rl, "run_wrapper": run_wrapper_hint()}
         out["next"] = (f"Task started. This thread is the executor; it should be running "
                        f"{cfg.roles['executor_model']} (set in the Desktop model picker). Work the plan yourself. "
                        "Record each verification with orchestrator_record.")
@@ -519,6 +533,9 @@ def orchestrator_finish(args: dict) -> dict:
                            "acceptance_results": list(args.get("acceptance_results") or []), "at": now()}
         state["rate_limits_at_finish"] = rl
         state["hook_usage"] = usage_hook.summarise(ws, state["task_id"])
+        state["observation"] = _observation(ws, state, args.get("_thread_id"))
+        state["verification_check"] = _verification_check(ws, state["task_id"])
+        state["open_issues"] = {k: v for k, v in issues.overview(Path(ws)).items() if k in issues.OPEN}
         report = render_report(state)
         rp = store.task_dir(state["task_id"]) / "REPORT.md"
         rp.write_text(report, encoding="utf-8")
@@ -532,16 +549,120 @@ def orchestrator_finish(args: dict) -> dict:
                                  "usage": e.get("usage"), "seconds": e.get("seconds")} for e in state["escalations"]],
                 "rate_limits_at_start": state.get("rate_limits_at_start"), "rate_limits_at_finish": rl,
                 "hook_usage_by_model": state["hook_usage"],
+                "observation": state["observation"],
+                "verification_check": state["verification_check"],
+                "open_issues": state["open_issues"],
                 "measurement_notes": MEASUREMENT_NOTES}
+
+
+def _observation(ws: str, state: dict, thread_id: str | None) -> dict:
+    try:
+        o = observe.observe(Path(ws), thread_id, since=_iso(state["created_at"]), task_id=state["task_id"])
+        o["executor_during_escalations"] = _during_escalations(state, thread_id)
+        return o
+    except Exception as exc:  # noqa: BLE001 - observation must never block finishing
+        return {"error": f"observation failed: {exc!r}"}
+
+
+def _during_escalations(state: dict, thread_id: str | None) -> list[dict]:
+    """What the executor thread itself spent while each expert ran (polling shows up here)."""
+    path = observe.find_rollout(thread_id) if thread_id else None
+    out = []
+    for e in state["escalations"]:
+        if not e.get("started_at") or not e.get("seconds"):
+            continue
+        start = _iso(e["started_at"])
+        end = datetime.fromtimestamp(datetime.fromisoformat(start).timestamp() + float(e["seconds"]),
+                                     timezone.utc).isoformat(timespec="seconds")
+        if path is None:
+            out.append({"escalation": e["id"], "executor": "unknown (no local session log)"})
+            continue
+        w = observe.summarise_rollout(path, since=start, until=end)
+        out.append({"escalation": e["id"], "expert_seconds": e["seconds"],
+                    "executor_requests": w["requests"]["total"], "executor_tokens": w["actual_tokens"],
+                    "executor_wait_polls": w["polls"]["wait_calls"]})
+    return out
+
+
+def _iso(ts: str) -> str:
+    """'2026-12-08T11:17:44+0000' -> '2026-12-08T11:17:44+00:00' (what fromisoformat accepts everywhere)."""
+    return ts[:-2] + ":" + ts[-2:] if len(ts) > 5 and ts[-5] in "+-" and ts[-3] != ":" else ts
+
+
+def _verification_check(ws: str, task_id: str) -> dict:
+    """Has the code changed since the last wrapper run in this task? Then the result is stale."""
+    last = runs.latest(Path(ws), task_id)
+    if last is None:
+        return {"status": "no_wrapper_run", "note": "No test run through the run wrapper in this task."}
+    now_cv = runs.code_version(Path(ws))["id"]
+    then_cv = (last.get("code_version") or {}).get("id")
+    if now_cv != then_cv:
+        return {"status": "stale", "last_run": last["run_id"], "last_run_code": then_cv, "current_code": now_cv,
+                "note": "The code changed after the last test run; run the tests again before relying on it."}
+    return {"status": "current", "last_run": last["run_id"], "code": now_cv, "exit_code": last.get("exit_code")}
+
+
+def orchestrator_runs(args: dict) -> dict:
+    ws = args.get("workspace")
+    if not ws:
+        raise ToolError("workspace is required")
+    w = Path(os.path.abspath(ws))
+    action = args.get("action") or "list"
+    try:
+        if action == "list":
+            return {"runs": runs.list_runs(w, int(args.get("limit") or 10))}
+        if action == "search":
+            if not args.get("query"):
+                raise ToolError("query is required for search")
+            return runs.search(w, args.get("run_id") or "", args["query"], bool(args.get("regex")),
+                               int(args.get("context") or 2), int(args.get("max_hits") or 50))
+        if action == "expand":
+            return runs.expand(w, args.get("run_id") or "", int(args.get("start") or 1), int(args.get("count") or 200))
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    raise ToolError("action must be list, search or expand")
+
+
+def orchestrator_issue(args: dict) -> dict:
+    ws = args.get("workspace")
+    if not ws:
+        raise ToolError("workspace is required")
+    w = Path(os.path.abspath(ws))
+    action = args.get("action") or "list"
+    try:
+        if action == "list":
+            return {"issues": issues.overview(w)}
+        cv = runs.code_version(w)["id"]
+        if action == "report":
+            return issues.report(w, args.get("title") or "", args.get("evidence") or "", cv)
+        if action == "update":
+            return issues.update(w, args.get("issue_id") or "", args.get("status") or "",
+                                 args.get("evidence") or "", cv, args.get("strategy"))
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    raise ToolError("action must be list, report or update")
+
+
+def orchestrator_observe(args: dict) -> dict:
+    ws, store, cfg = _ctx(args)
+    tid = store.active_task_id()
+    since = None
+    if tid and args.get("scope", "task") == "task":
+        since = _iso(store.load(tid)["created_at"])
+    return observe.observe(Path(ws), args.get("_thread_id"), since=since,
+                           task_id=tid if since else None)
 
 
 MEASUREMENT_NOTES = [
     "Expert token counts come from `codex exec --json` turn.completed events (measured).",
-    "Executor (Desktop thread) tokens are only included if the optional PostModelRequest usage hook is "
-    "installed (hook_usage_by_model); otherwise they are not measured.",
+    "Executor (Desktop thread) tokens come from the thread's own local session log (observation.thread."
+    "actual_tokens), read-only, limited to the task's time window; cloud-hosted threads have no local log "
+    "and show unknown. Failed or retried model requests are not in that log (unknown).",
+    "Tool output is measured in bytes; estimated tokens (bytes/4) are a rough guide, not a measurement.",
     "Rate-limit percentages come from account/rateLimits/read at start/finish; they cover all Codex use on the "
     "account in that window, not only this task, and are coarse (whole percent).",
-    "Token counts are not the same unit as subscription quota; no savings percentage is computed.",
+    "Token counts are not the same unit as subscription quota; no savings percentage is computed, and "
+    "bytes kept out of the thread by the run wrapper are not quota savings.",
 ]
 
 
@@ -583,8 +704,51 @@ def render_report(state: dict) -> str:
               f"- Plan rate limit, primary window used %: start {_pct(rs)} -> finish {_pct(rf)}",
               f"- Plan rate limit, secondary window used %: start {_pct(rs, 'secondary')} -> finish {_pct(rf, 'secondary')}",
               "", "Notes:"] + [f"- {n}" for n in MEASUREMENT_NOTES]
+    lines += ["", "## Observation", ""] + _observation_lines(state)
     lines += ["", "## Summary", "", f.get("summary") or ""]
     return "\n".join(lines) + "\n"
+
+
+def _observation_lines(state: dict) -> list[str]:
+    o = state.get("observation") or {}
+    th = o.get("thread")
+    out = []
+    if isinstance(th, dict):
+        for s in th.get("settings_seen") or []:
+            out.append(f"- Thread settings: {s.get('model')} / {s.get('reasoning_effort')} / "
+                       f"speed tier {s.get('service_tier') or 'unknown'}")
+        out.append(f"- Thread model requests: {th['requests']['total']} (failed/retried: unknown)")
+        for m, u in (th.get("actual_tokens") or {}).items():
+            out.append(f"- Thread actual tokens ({m}): input {u.get('input_tokens', 0)} (cached "
+                       f"{u.get('cached_input_tokens', 0)}), output {u.get('output_tokens', 0)} "
+                       f"(reasoning {u.get('reasoning_output_tokens', 0)})")
+        to = th["tool_output"]
+        out.append(f"- Tool output: {to['bytes']} bytes (estimated ~{to['estimated_tokens']} tokens, bytes/4)")
+        q = th.get("account_quota")
+        if isinstance(q, dict):
+            out.append(f"- Account quota (5h window, account-wide): {q['first']['primary_used_percent']}% -> "
+                       f"{q['last']['primary_used_percent']}%")
+        out.append(f"- Turns completed {th['turns']['completed']}, aborted {th['turns']['aborted']}; "
+                   f"compactions {th['compactions']}")
+        for d in o.get("executor_during_escalations") or []:
+            if "executor_requests" in d:
+                out.append(f"- While {d['escalation']} ran ({d['expert_seconds']} s) the thread itself made "
+                           f"{d['executor_requests']} model requests ({d['executor_wait_polls']} wait polls): "
+                           f"{json.dumps(d['executor_tokens'])}")
+        for sa in o.get("subagents") or []:
+            out.append(f"- Sub-session {sa['source']}: {sa['requests']} requests, {json.dumps(sa['actual_tokens'])}")
+    else:
+        out.append(f"- Thread: {th or 'not observed'}")
+    w = o.get("run_wrapper") or {}
+    if w.get("runs"):
+        out.append(f"- Run wrapper: {w['runs']} runs, raw {w['raw_bytes']} bytes, shown {w['shown_bytes']} bytes "
+                   "(output bytes only)")
+    vc = state.get("verification_check") or {}
+    out.append(f"- Verification freshness: {vc.get('status')} {vc.get('note', '')}".rstrip())
+    oi = state.get("open_issues") or {}
+    if oi:
+        out.append("- Open issues: " + "; ".join(f"{k}: " + ", ".join(i["id"] for i in v) for k, v in oi.items()))
+    return out
 
 
 TOOLS = {
@@ -594,4 +758,7 @@ TOOLS = {
     "orchestrator_handback": orchestrator_handback,
     "orchestrator_status": orchestrator_status,
     "orchestrator_finish": orchestrator_finish,
+    "orchestrator_runs": orchestrator_runs,
+    "orchestrator_issue": orchestrator_issue,
+    "orchestrator_observe": orchestrator_observe,
 }

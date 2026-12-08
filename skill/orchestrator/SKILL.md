@@ -46,6 +46,26 @@ resumes the same task (step 1); do not start a new task for each message.
   `kind: "step_done"` when verified.
 - Follow the `action` the tool returns: `continue`, `escalate`, or `stop_and_report`.
 
+### Running tests through the run wrapper
+
+`orchestrator_start` returns `run_wrapper`: the exact command line. Use it for `python -m unittest`
+(add `-v` so passes can be confirmed by name) and, if you like, for other commands:
+
+- It runs the command in full, saves the raw log under `.relay/runs/<run_id>/`, and prints every
+  failure and error block whole, the counts, skips, all other output verbatim, and the run id.
+  Only passing-test lines and progress dots are left out, and only when the summary confirms them.
+  Output it cannot parse, or any other command, is shown unchanged. Its exit code is the command's.
+- With `--step <name>` it records the verification in the task itself; do not record that run again.
+- Add `--strategy "<what is different this time>"` when you retry a fix, so repeats are told apart.
+- It tracks failures as issues (`issues: new I3; known I1 (no_code_change)`). Follow its `advice:`
+  lines: after repeats without new evidence or a new strategy, stop retrying and diagnose, change
+  approach or escalate. A failing test's issue becomes `passing` only when a later run shows it.
+- To see more of a log, use `orchestrator_runs` (`search` with a query, or `expand` a line range)
+  instead of rerunning the command. Always refer to results by run id; never reuse an older run's
+  result after the code has changed. `orchestrator_finish` reports whether the last run is stale.
+- Review findings that are not test failures: `orchestrator_issue` `report` (a finding already
+  reported returns the same id), then `update` with evidence when fixed.
+
 ## 3. When to escalate
 
 `orchestrator_start` returns `escalation_mode` (default `eager`). The `expert_check` rule in step 1
@@ -92,8 +112,11 @@ need to explore: precise `question`, `completed` work, `failed_attempts` with wh
 
 ## 4. During and after an escalation
 
-- **Exec backend** (default): `orchestrator_escalate` blocks until the expert is done. You are the
-  only other writer, so you make no edits while it runs.
+- **Exec backend** (default): `orchestrator_escalate` blocks until the expert is done, often 5-20
+  minutes. You are the only other writer, so you make no edits while it runs. Do not poll it: if
+  the call runs inside a cell you have to `wait` on, wait with a long `yield_time_ms` (minutes, for
+  example 300000). Measured in Desktop: polling every second cost 61 model requests and about 3 million
+  input tokens during one 14-minute expert run, for nothing.
 - **Native backend**: the reply has `status: "approved"` and `spawn` settings. Spawn exactly
   that agent (`agent_type` and `fork_turns: "none"` as given, message as given), wait for it,
   make no edits meanwhile, then call `orchestrator_handback` with its JSON result.

@@ -100,9 +100,17 @@ def summarise_rollout(path: Path, since: str | None = None, until: str | None = 
                     "parent_thread_id": p.get("parent_thread_id")}
             continue
         t = _ts(e.get("timestamp"))
-        if t is not None and ((t_from and t < t_from) or (t_to and t > t_to)):
-            continue
         ptype = p.get("type")
+        if t is not None and t_from and t < t_from:
+            # Before the window: only remember the settings in force when the window opens.
+            if ptype == "thread_settings_applied" or typ == "turn_context":
+                ts = p.get("thread_settings") or p
+                settings[:] = [{"at": e.get("timestamp"), "model": ts.get("model"),
+                                "reasoning_effort": ts.get("reasoning_effort") or ts.get("effort"),
+                                "service_tier": ts.get("service_tier"), "before_window": True}]
+            continue
+        if t is not None and t_to and t > t_to:
+            continue
         if ptype == "thread_settings_applied":
             ts = p.get("thread_settings") or {}
             settings.append({"at": e.get("timestamp"), "model": ts.get("model"),
@@ -198,7 +206,7 @@ def summarise_rollout(path: Path, since: str | None = None, until: str | None = 
         "model_tool_calls": dict(calls_by_name),
         "polls": {"wait_calls": calls_by_name.get("wait", 0),
                   "note": "each wait is a separate model request that re-sends the context"},
-        "turns": turns,
+        "turns": {**turns, "note": "a turn still running when this was read is not counted yet"},
         "compactions": compactions,
     }
 

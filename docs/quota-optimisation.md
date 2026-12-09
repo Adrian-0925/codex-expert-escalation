@@ -214,11 +214,25 @@
 - 中途换模型或推理强度会让缓存失效（第 6.1 节，来自真实线程日志）。
 - 审计在测试项目上读到的实际注入大小、技能数量和速度档位（第 5 节）。
 
+- 2026-12-09 Desktop 实测（0.5.1，新线程 gpt-6.2-sol / medium，普通中文需求"加 top_words 并测试"，没提 orchestrator 或包装命令）：
+  - 线程自己用包装命令跑了 `python -m unittest -v --step 测试`，沙箱里写 `.relay/runs` 正常；
+  - 结构化结果 532 字节，原文 2,971 字节（只是输出字节）；
+  - 验证自动记进任务，线程没有重复记录；
+  - `orchestrator_finish` 的观察部分读到了线程 id、实际 token（输入 144,934，其中缓存 129,152；输出 1,206）、额度 1% → 2%，"验证是否过期"为 current；
+  - 整个回合 1 分 45 秒，25 个测试通过，回复是中文。
+  - 这次发现：任务开始前的模型设置没算进时间窗口（已改为带入窗口开始时生效的设置）；结束时当前回合还没完成，所以回合数显示 0（报告里已注明）。
+
+- 2026-12-09 Desktop 失败路径实测（0.5.1，gpt-6.2-sol / medium，事先放入 `count_lines` 的一个 bug，3 个新测试里有 2 个失败；需求只说"测试有失败，帮我找出原因并修好"）：
+  - 线程计划为"复现失败 → 修复根因 → 完整验证"，两次都用包装命令跑 `python -B -m unittest discover -v`；
+  - 第一次：两个失败完整显示（结构化 1,667 字节，原文 4,269 字节），记为新问题 I1、I2；
+  - 修好后第二次：I1、I2 根据这次运行的证据变为 `passing`，验证状态 current，没有遗留问题；
+  - 4 个模型请求，输入 155,207（缓存 149,248），输出 793；额度 4% → 5%。
+  - 这次发现：第一次只是复现已知失败，却被记成失败的验证，积极模式随即建议升级（线程判断是一眼可见的问题，没有升级）。已加 `--reproduce`：复现用的运行只记成备注，问题照样跟踪，不算失败的验证。
+
 **只在本机测试和回放中验证，还没在 Desktop 线程里用过：**
 
-- 线程实际调用包装命令（`run_wrapper`），以及在沙箱里写 `.relay/runs`；
-- 新的 MCP 工具：`orchestrator_runs`、`orchestrator_issue`、`orchestrator_observe`、`orchestrator_audit`、`orchestrator_index`；
-- `orchestrator_finish` 里的观察报告和"验证是否过期"；
+- 重复失败的判断（`no_code_change`、`same_failure`、`stuck`）：Desktop 里还没出现过连续失败；
+- MCP 工具 `orchestrator_runs`、`orchestrator_issue`、`orchestrator_observe`、`orchestrator_audit`、`orchestrator_index` 由线程主动调用；
 - 不要轮询的提示是否真能减少 `wait` 次数。
 
 **候选方案，尚未实现：**

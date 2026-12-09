@@ -99,7 +99,7 @@ token 不等于订阅额度；没有计算任何节省比例。
 ## 11. 下一步最有价值的工作
 
 1. 第二阶段「保持模型能力的额度优化」第一版（0.5.0，2026-12-08）：观察模块、`unittest` 输出适配器与运行包装、失败/审查问题记录、回放检查脚本。设计、实测数据、已验证与候选清单见 docs/quota-optimisation.md。Desktop 里还没用过（需重装插件并重启 Codex 才生效）。实测发现：专家运行期间执行线程每秒轮询 `wait`，14.5 分钟 61 个请求、约 302 万输入 token；已在技能和工具说明里要求长间隔等待，未复测。
-2. 第五项、第六项（0.5.1）：`orchestrator_audit` 只读审计；`orchestrator_index` 文档索引（按哈希失效）；`scripts/routing_cost.py` 切换成本统计。实测：中途换模型或强度后缓存命中中位数 10.4%（不换 99.5%）；方案 B 的最大额外开销是等待时的轮询。结果见 docs/quota-optimisation.md 第 5、6 节。同样还没在 Desktop 里用过。
+2. 第五项、第六项（0.5.1）：`orchestrator_audit` 只读审计；`orchestrator_index` 文档索引（按哈希失效）；`scripts/routing_cost.py` 切换成本统计。实测：中途换模型或强度后缓存命中中位数 10.4%（不换 99.5%）；方案 B 的最大额外开销是等待时的轮询。结果见 docs/quota-optimisation.md 第 5、6 节。2026-12-09 Desktop 实测 0.5.1：线程自己用包装命令跑测试、自动记录验证、结束报告有观察数据（详见 docs/quota-optimisation.md 第 7 节）；失败路径也已实测（问题 I1、I2 新建 → 修复后按运行证据变为 passing）；据此加了 `--reproduce`。重复失败判断、几个新工具的主动调用、升级时不轮询还没在 Desktop 里验证。
 3. 还没做：第八项同条件真实任务对照（需 Codex 额度）、更多适配器、`PreToolUse` 透明改写（需信任 hook）。
 2. 已在 Desktop 实测确认：code mode 中约 70 秒的 MCP 调用、Windows 沙箱下的 `codex exec`、`$relay` 技能注入。
 3. 安装用量 hook，取得执行模型的真实 token，才能开始讨论成本。

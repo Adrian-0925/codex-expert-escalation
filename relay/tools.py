@@ -44,7 +44,8 @@ RUN_WRAPPER = cfgmod.REPO_ROOT / "orchestrator_run.py"
 def run_wrapper_hint() -> str:
     """How the thread runs tests through the wrapper. Fixed text per install, so it stays cache-stable."""
     return (f'For unit tests, run: python -X utf8 "{RUN_WRAPPER}" --step <plan step> -- python -m unittest -v '
-            "(same arguments you would pass to unittest). It runs the full suite, saves the raw log, prints every "
+            "(same arguments you would pass to unittest; add --reproduce when the run only reproduces a known "
+            "failure before any fix). It runs the full suite, saves the raw log, prints every "
             "failure in full plus counts, records the verification in this task and tracks repeated failures, so "
             "do not record that run again. Other commands: pass them after -- as well; unknown output is shown "
             "unchanged. Read more of a raw log with orchestrator_runs.")
@@ -749,8 +750,8 @@ def _observation_lines(state: dict) -> list[str]:
         if isinstance(q, dict):
             out.append(f"- Account quota (5h window, account-wide): {q['first']['primary_used_percent']}% -> "
                        f"{q['last']['primary_used_percent']}%")
-        out.append(f"- Turns completed {th['turns']['completed']}, aborted {th['turns']['aborted']}; "
-                   f"compactions {th['compactions']}")
+        out.append(f"- Turns completed {th['turns']['completed']}, aborted {th['turns']['aborted']} (the turn that "
+                   f"finished this task is still running, so it is not counted); compactions {th['compactions']}")
         for d in o.get("executor_during_escalations") or []:
             if "executor_requests" in d:
                 out.append(f"- While {d['escalation']} ran ({d['expert_seconds']} s) the thread itself made "

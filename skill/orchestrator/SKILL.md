@@ -57,6 +57,8 @@ resumes the same task (step 1); do not start a new task for each message.
   Output it cannot parse, or any other command, is shown unchanged. Its exit code is the command's.
 - With `--step <name>` it records the verification in the task itself; do not record that run again.
 - Add `--strategy "<what is different this time>"` when you retry a fix, so repeats are told apart.
+- Add `--reproduce` to a run that only reproduces a failure you already know about, before any fix:
+  it is noted (and its failures tracked as issues) but not counted as a failed verification.
 - It tracks failures as issues (`issues: new I3; known I1 (no_code_change)`). Follow its `advice:`
   lines: after repeats without new evidence or a new strategy, stop retrying and diagnose, change
   approach or escalate. A failing test's issue becomes `passing` only when a later run shows it.

@@ -192,6 +192,16 @@ class RunWrapperTests(WorkspaceBase):
         self.assertIn("raw log NOT saved", out)
         self.assertIn("AssertionError", out)
 
+    def test_reproduction_is_not_a_failed_verification(self):
+        tools.orchestrator_start({"workspace": str(self.ws), "goal": "fix f", "acceptance_criteria": ["tests pass"],
+                                  "plan": ["reproduce", "fix"]})
+        code, out = self.wrap(PY, "-m", "unittest", "-v", opts=("--step", "reproduce", "--reproduce"))
+        self.assertEqual(code, 1)
+        self.assertIn("reproduction (not a failed verification", out)
+        self.assertIn("issues: new I1", out)
+        st = tools.orchestrator_status({"workspace": str(self.ws)})
+        self.assertEqual(st["steps"]["reproduce"]["failed_verifications"], 0)
+
     def test_records_verification_in_active_task(self):
         tools.orchestrator_start({"workspace": str(self.ws), "goal": "fix f", "acceptance_criteria": ["tests pass"],
                                   "plan": ["fix"]})

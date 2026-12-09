@@ -1,6 +1,6 @@
 """Run wrapper the Codex thread calls in its own shell (so the command keeps the thread's sandbox):
 
-    python -X utf8 <plugin>/orchestrator_run.py [--step NAME] [--strategy TEXT] [--timeout SEC] -- <command...>
+    python -X utf8 <plugin>/orchestrator_run.py [--step NAME] [--strategy TEXT] [--reproduce] [--timeout SEC] -- <command...>
 
 It runs the command to completion in the current directory, saves the full raw log under
 .relay/runs/<run_id>/, prints a structured view for known formats (first version: python -m
@@ -29,7 +29,7 @@ def _project_root(start: Path) -> Path:
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--" not in argv:
-        print("usage: orchestrator_run.py [--step NAME] [--strategy TEXT] [--timeout SEC] -- <command ...>",
+        print("usage: orchestrator_run.py [--step NAME] [--strategy TEXT] [--reproduce] [--timeout SEC] -- <command ...>",
               file=sys.stderr)
         return 2
     i = argv.index("--")
@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="orchestrator_run.py")
     ap.add_argument("--step")
     ap.add_argument("--strategy", help="What is different about this attempt (for repeat detection).")
+    ap.add_argument("--reproduce", action="store_true",
+                    help="This run only reproduces a known failure before any fix: record it as a note, not as a "
+                         "failed verification (issues are still tracked).")
     ap.add_argument("--timeout", type=float)
     ap.add_argument("--workspace", help="Project root; default: nearest folder with .relay or .git.")
     a = ap.parse_args(opts)
@@ -63,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
                                threshold=int(budget.get("max_failed_verifications_per_step", 2)))
         extra += issues.summary_lines(s)
     if task_id and a.step:
-        extra += _record(ws, meta, parsed)
+        extra += _record(ws, meta, parsed, reproduce=a.reproduce)
     text = runs.render(meta, parsed, extra)
     sys.stdout.write(text + "\n")
     sys.stdout.flush()
@@ -74,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     return code if isinstance(code, int) else 1
 
 
-def _record(ws: Path, meta: dict, parsed: dict | None) -> list[str]:
+def _record(ws: Path, meta: dict, parsed: dict | None, reproduce: bool = False) -> list[str]:
     from . import tools  # imported late: tools imports a lot and is only needed inside a task
     if meta.get("status") != "completed":
         outcome = "fail"
@@ -89,11 +92,15 @@ def _record(ws: Path, meta: dict, parsed: dict | None) -> list[str]:
         evidence = parsed["summary_line"]
     try:
         r = tools.orchestrator_record({
-            "workspace": str(ws), "step": meta["step"], "kind": "verification", "outcome": outcome,
+            "workspace": str(ws), "step": meta["step"], "kind": "note" if reproduce else "verification",
+            "outcome": "info" if reproduce else outcome,
             "summary": f"run {meta['run_id']}: exit {meta.get('exit_code')}, {meta.get('status')}",
             "command": " ".join(meta["command"])[:500], "evidence": evidence or f"raw log {meta.get('raw_log')}"})
     except Exception as exc:  # noqa: BLE001 - recording must not hide the run's output
         return [f"(not recorded in the task: {exc})"]
+    if reproduce:
+        return [f"recorded: step '{meta['step']}' reproduction (not a failed verification; exit "
+                f"{meta.get('exit_code')}). Fix the cause, then run again without --reproduce."]
     return [f"recorded: step '{meta['step']}' verification {outcome} -> action {r['action']}: {r['advice']}"]
 
 

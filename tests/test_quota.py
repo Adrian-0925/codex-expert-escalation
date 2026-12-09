@@ -78,6 +78,14 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(any(w["category"] == "DeprecationWarning" for w in r["warnings"]))
         self.assertIn("test_x.T.test_ok", r["passed_test_ids"])
 
+    def test_docstring_in_failure_header_is_kept(self):
+        src = SUITE.replace("def test_fail(self):", 'def test_fail(self):\n        """Numbers above one fail."""')
+        text, code = self.run_suite(src, "-v")
+        r = unittest_adapter.parse(text, code)
+        self.assertTrue(r["ok"], r.get("why"))
+        fail = next(b for b in r["failures_detail"] if b["kind"] == "FAIL")
+        self.assertIn("Numbers above one fail.", fail["text"])
+
     def test_quiet_run_is_parsed_without_names(self):
         text, code = self.run_suite(SUITE)
         r = unittest_adapter.parse(text, code)
@@ -217,9 +225,38 @@ class RunWrapperTests(WorkspaceBase):
         self.write("calc.py", "def f(x):\n    return x + 1  # edited after the run\n")
         fin = tools.orchestrator_finish({"workspace": str(self.ws), "outcome": "completed",
                                          "acceptance_results": [{"criterion": "tests pass", "passed": True}]})
-        self.assertEqual(fin["verification_check"]["status"], "stale")
+        self.assertEqual(fin["verification"], "stale")
+        self.assertIn("run the tests again", fin["warning"])
         report = Path(fin["report_path"]).read_text(encoding="utf-8")
         self.assertIn("Verification freshness: stale", report)
+
+
+class LightModeTests(WorkspaceBase):
+    def test_instructions_and_tool_description_carry_light_mode(self):
+        from relay import mcp_server
+        light = mcp_server.build_instructions(True)[:250]
+        for needle in ("ON by default", "Small change", "orchestrator_runs", "`orchestrator` skill",
+                       "orchestrator_start", "pure questions", "workspace"):
+            self.assertIn(needle, light)
+        self.assertNotIn("Small change", mcp_server.build_instructions(False))
+        desc = next(t["description"] for t in mcp_server.tool_list() if t["name"] == "orchestrator_runs")
+        self.assertIn(str(tools.RUN_WRAPPER), desc)
+        self.assertIn("switch to orchestrator_start", desc)
+
+    def test_repeated_failure_without_a_task_points_to_full_mode(self):
+        self.wrap(PY, "-m", "unittest", "-v")
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertNotIn("Call orchestrator_start", out)
+        self.write("calc.py", "def f(x):\n    return x  # tweak\n")
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertIn("no orchestrator task is active (light mode). Call orchestrator_start", out)
+
+    def test_light_mode_can_be_turned_off(self):
+        from relay import config
+        Path(os.environ["RELAY_CONFIG"]).write_text("[workflow]\nlight_small_tasks = false\n", encoding="utf-8")
+        self.assertFalse(config.load(None).workflow["light_small_tasks"])
+        Path(os.environ["RELAY_CONFIG"]).unlink()
+        self.assertTrue(config.load(None).workflow["light_small_tasks"])
 
 
 class IssueTests(WorkspaceBase):

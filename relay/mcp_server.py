@@ -8,18 +8,35 @@ import threading
 import traceback
 
 from . import __version__, strength
-from .tools import DELIVERABLES, REASONS, TOOLS, ToolError
+from . import config as cfgmod
+from .tools import DELIVERABLES, REASONS, RUN_WRAPPER, TOOLS, ToolError
 
 PROTOCOL_VERSION = "2025-06-18"
 
 # Codex shows the model only about the first 250 characters of this text (in the tool list, then
 # "..."), so the rule that switches orchestrator mode on comes first and is kept short.
-INSTRUCTIONS = (
+FULL_INSTRUCTIONS = (
     "ON by default: for any task that edits code or files, follow the `orchestrator` skill without being "
-    "asked (orchestrator_status, then orchestrator_start). Skip pure questions or if the user opts out. "
+    "asked (start with orchestrator_start; it resumes an active task). Skip pure questions or if the user opts out. "
     "Pass `workspace` = absolute project root. "
     "Codex Orchestrator keeps a task ledger and hands one hard sub-problem at a time to a stronger expert model."
 )
+LIGHT_INSTRUCTIONS = (
+    "ON by default for code edits. Small change (1-2 files, nothing hard): no task, run tests via the "
+    "wrapper in orchestrator_runs. Else follow the `orchestrator` skill (orchestrator_start). Not for "
+    "pure questions or if the user opts out. `workspace` = project root. "
+    "Switch a small change to the skill if a hard part appears, a failure repeats or it grows past two files. "
+    "Codex Orchestrator keeps a task ledger and hands one hard sub-problem at a time to a stronger expert model."
+)
+
+
+def build_instructions(light: bool) -> str:
+    """Fixed text for a given setting, so it stays in the prompt cache for the whole session."""
+    return LIGHT_INSTRUCTIONS if light else FULL_INSTRUCTIONS
+
+
+LIGHT = bool(cfgmod.load(None).workflow.get("light_small_tasks", True))
+INSTRUCTIONS = build_instructions(LIGHT)
 
 WS = {"type": "string", "description": "Absolute path of the project root (the thread's working directory)."}
 STRS = {"type": "array", "items": {"type": "string"}}
@@ -106,7 +123,12 @@ SCHEMAS = {
     "orchestrator_runs": {
         "description": "Read back saved command runs from the run wrapper: list recent runs, search one run's raw "
                        "log (substring or regex, with line numbers and context), or expand a line range. Each run "
-                       "has its own id and timestamp; results from older runs are never reused.",
+                       "has its own id and timestamp; results from older runs are never reused. "
+                       f'Run tests through the wrapper in your shell: python -X utf8 "{RUN_WRAPPER}" '
+                       "[--step <plan step>] -- python -m unittest -v (it shows every failure in full, keeps the "
+                       "raw log and flags repeated failures; without a task it records nothing else). A small "
+                       "change done this way that turns hard, repeats a failure or grows past two files: switch to "
+                       "orchestrator_start.",
         "properties": {
             "workspace": WS,
             "action": {"type": "string", "enum": ["list", "search", "expand"]},

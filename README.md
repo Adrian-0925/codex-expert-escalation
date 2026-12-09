@@ -70,7 +70,7 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 1. 在 Desktop 打开你的项目，模型选择器里选执行模型（默认配置假设是 `gpt-6.2-sol`，档位 medium）。
 2. 直接写任务，例如：`修复 parser 在空输入时崩溃的问题，验收：python -m pytest tests/test_parser.py 全部通过`。
    只要任务会改代码或文件，线程就按 orchestrator 方式做，并会说一声"正在用 orchestrator 模式"；纯提问、解释、不改东西的审查不会启用。
-3. 线程会先调用 `orchestrator_status` / `orchestrator_start`，之后自行工作；需要专家时调用 `orchestrator_escalate`（这一步会等待专家完成，期间不要在该工作区手动改文件）。
+3. 线程会先调用 `orchestrator_start`（有进行中的任务就续上），之后自行工作；需要专家时调用 `orchestrator_escalate`（这一步会等待专家完成，期间不要在该工作区手动改文件）。
 4. 结束时线程会调用 `orchestrator_finish`，并在回复里给出专家处理了哪些部分、验证结果和用量。
 
 - 想在某个对话里不用它：直接说"这次不用 orchestrator"。想全部停用：关掉插件开关（见下节）。
@@ -169,6 +169,7 @@ python -m relay.settings auto-approve on
 - **配置与上下文审计**：`orchestrator_audit`（或 `python -m relay.audit <项目目录>`）。只读检查：速度档位、指令文件大小和是否超限、实际注入的内容、技能描述总量、重复、可能冲突的规则、过时引用、本插件注入内容是否变了。
 - **项目文档索引**：`orchestrator_index`。给项目 Markdown 文档建"标题 → 行号"索引，按文件哈希自动失效重建，线程只读需要的几行。
 - **切换成本**：`scripts/routing_cost.py` 统计会话日志。实测中途换模型或推理强度后，下一次请求的缓存命中中位数只有约 10%（不换时约 99.5%），所以线程开始时就选定模型和强度，难点交给专家，主线程不换。
+- **轻量模式**（默认开）：一两个文件、没有难点的小改动不开任务账本，只用包装命令跑测试，省掉开始和结束两次调用；出现难点、失败反复或改动变大时转到完整流程。`orchestrator.toml` 里 `[workflow] light_small_tasks = false` 可关掉。
 - 第一版只适配 Python `unittest`。
 
 ## 已知限制

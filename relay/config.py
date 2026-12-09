@@ -91,6 +91,11 @@ DEFAULTS: dict = {
         "max_diff_chars": 20000,
         "max_evidence_chars": 4000,
     },
+    "workflow": {
+        # Small changes (one or two files, nothing hard) skip the task ledger: the thread only runs
+        # tests through the run wrapper. Saves the start/finish requests and the skill read.
+        "light_small_tasks": True,
+    },
     "usage": {
         # Read ChatGPT plan rate-limit percentages through `codex app-server`
         # (account/rateLimits/read). Costs no model tokens.
@@ -107,6 +112,7 @@ class Config:
     expert: dict = field(default_factory=dict)
     context: dict = field(default_factory=dict)
     usage: dict = field(default_factory=dict)
+    workflow: dict = field(default_factory=dict)
     source: str = "defaults"
 
     def to_public(self) -> dict:
@@ -158,5 +164,6 @@ def load(workspace: str | None = None) -> Config:
         expert=data["expert"],
         context=data["context"],
         usage=data["usage"],
+        workflow=data["workflow"],
         source=source,
     )

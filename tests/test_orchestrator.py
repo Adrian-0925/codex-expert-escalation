@@ -511,7 +511,7 @@ class McpProtocolTests(RelayTestBase):
         call("orchestrator_record", step="fix-f", kind="verification", outcome="pass", summary="ok")
         fin = call("orchestrator_finish", outcome="completed",
                    acceptance_results=[{"criterion": "f(1)==2", "passed": True}])
-        self.assertEqual(fin["expert_usage_totals"]["runs"], 1)
+        self.assertIn("Expert: 1 run(s)", fin["usage_lines"][0])
         p.stdin.close()
         p.wait(timeout=30)
         p.stdout.close()

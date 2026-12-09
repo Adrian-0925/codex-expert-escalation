@@ -60,9 +60,13 @@ def _blocks(text: str) -> list[dict]:
     parts = text.split("\n" + SEP1 + "\n")
     for part in parts[1:]:
         head, _, body = part.partition("\n" + SEP2 + "\n")
-        m = _BLOCK_HEAD.match(head.strip())
+        # The header is "KIND: test (id)", optionally followed by the test's docstring line.
+        head_lines = head.strip().split("\n")
+        m = _BLOCK_HEAD.match(head_lines[0].strip())
         if not m:
             continue
+        if len(head_lines) > 1:
+            body = "\n".join(head_lines[1:]) + "\n" + body
         # The last block runs into the final ----- line before "Ran N tests".
         tail = body.rfind("\n" + SEP2 + "\n")
         if tail != -1 and _RAN.search(body[tail:]):

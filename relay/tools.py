@@ -24,17 +24,10 @@ ESCALATION_MODES = ("eager", "balanced")
 # hard Unicode-width step itself and never escalated. Eager mode makes the hand-off the default
 # for hard parts instead of a last resort.
 EAGER_GUIDE = (
-    "Escalation mode is eager: the user wants the expert used for the hard parts. Before you write "
-    "code for a step, check whether it has a hard part: a subtle algorithm or tricky edge cases (text "
-    "and Unicode, dates and time zones, floating point, parsing), concurrency or races, security or "
-    "auth, data formats or public APIs others depend on, performance, an unfamiliar library or "
-    "protocol, or a choice between approaches the user did not settle. If it does, or you are unsure, "
-    "do not try it first: escalate the hard part now (reason hard_subproblem or design_decision, "
-    "deliverable patch for code, decision for a choice). Escalate only the hard core, never the whole "
-    "feature: split it into its own plan step, ask for the smallest piece that holds the difficulty "
-    "(for example one helper with a given signature, or a decision), and list in `notes` the parts you "
-    "will write yourself. You keep the easy parts: plain loops and glue code, parameters, I/O, "
-    "formatting, error messages, tests and verification. Escalations left for this task: {left}."
+    "Escalation mode is eager: if a step has a hard part (escalation.md in the skill folder lists what "
+    "counts), or you are unsure, do not try it first: escalate it now. Escalate only the hard core, never "
+    "the whole feature. You keep the easy parts (glue code, tests, verification). "
+    "Escalations left for this task: {left}."
 )
 
 
@@ -43,12 +36,9 @@ RUN_WRAPPER = cfgmod.REPO_ROOT / "orchestrator_run.py"
 
 def run_wrapper_hint() -> str:
     """How the thread runs tests through the wrapper. Fixed text per install, so it stays cache-stable."""
-    return (f'For unit tests, run: python -X utf8 "{RUN_WRAPPER}" --step <plan step> -- python -m unittest -v '
-            "(same arguments you would pass to unittest; add --reproduce when the run only reproduces a known "
-            "failure before any fix). It runs the full suite, saves the raw log, prints every "
-            "failure in full plus counts, records the verification in this task and tracks repeated failures, so "
-            "do not record that run again. Other commands: pass them after -- as well; unknown output is shown "
-            "unchanged. Read more of a raw log with orchestrator_runs.")
+    return (f'Run tests with: python -X utf8 "{RUN_WRAPPER}" --step <plan step> -- python -m unittest -v '
+            "(add --reproduce for a run that only reproduces a known failure, --strategy \"...\" when retrying). "
+            "It records the verification itself; do not record that run again.")
 
 
 def _escalation_mode(cfg, state: dict | None = None) -> str:
@@ -185,10 +175,10 @@ def orchestrator_start(args: dict) -> dict:
             if interrupted:
                 out["warning"] = (f"Escalation {interrupted} was interrupted before it returned. The expert may have "
                                   "left partial edits: inspect `git status`/`git diff` before continuing.")
-            out["next"] = "Resumed the existing task. Continue from its plan and records; do not restart finished steps."
+            out["next"] = ("Resumed the existing task. Continue from its plan and records; do not restart finished "
+                           "steps. " + run_wrapper_hint())
             chk = _expert_check(cfg, ws, state["roles"], args)
             out["expert_check"] = chk
-            out["run_wrapper"] = run_wrapper_hint()
             out["escalation_mode"] = mode = _escalation_mode(cfg, state)
             if chk["verdict"] == "not_stronger":
                 out["next"] += (" Note: " + chk["why"] + ". Escalating would be a downgrade, so orchestrator_escalate "
@@ -222,11 +212,13 @@ def orchestrator_start(args: dict) -> dict:
         store.save(state)
         store.set_active(tid)
         store.ledger({"event": "task_started", "task_id": tid, "roles": cfg.roles, "backend": cfg.expert["backend"]})
-        out = {"resumed": False, **_summary(state), "budget": state["budget"], "backend": state["backend"],
-               "escalation_mode": state["escalation_mode"], "rate_limits": rl, "run_wrapper": run_wrapper_hint()}
-        out["next"] = (f"Task started. This thread is the executor; it should be running "
-                       f"{cfg.roles['executor_model']} (set in the Desktop model picker). Work the plan yourself. "
-                       "Record each verification with orchestrator_record.")
+        # Compact: the thread just sent goal, criteria and plan, so they are not echoed back.
+        out = {"resumed": False, "task_id": tid, "escalation_mode": state["escalation_mode"],
+               "escalations_remaining": _budget_left(state),
+               "roles": f"executor {cfg.roles['executor_model']}/{cfg.roles.get('executor_reasoning_effort')} "
+                        f"(Desktop picker), expert {cfg.roles['expert_model']}/{cfg.roles['expert_reasoning_effort']}",
+               "plan_quota": _quota_line(rl)}
+        out["next"] = "Task started. Work the plan yourself. " + run_wrapper_hint()
         chk = _expert_check(cfg, ws, state["roles"], args)
         out["expert_check"] = chk
         if chk["verdict"] == "not_stronger":
@@ -235,7 +227,7 @@ def orchestrator_start(args: dict) -> dict:
         elif state["escalation_mode"] == "eager" and _budget_left(state) > 0:
             out["next"] += " " + EAGER_GUIDE.format(left=_budget_left(state))
         else:
-            out["next"] += " Escalate only per the rules."
+            out["next"] += " Escalate only per the rules in escalation.md."
         if _quota_blocked(rl):
             out["warning"] = "The ChatGPT plan reports its Codex rate limit as reached; expert runs will be refused until it resets."
         return out
@@ -544,16 +536,44 @@ def orchestrator_finish(args: dict) -> dict:
         store.set_active(None)
         store.ledger({"event": "task_finished", "task_id": state["task_id"], "outcome": outcome,
                       "expert_usage_totals": state["expert_usage_totals"]})
-        return {"task_id": state["task_id"], "outcome": outcome, "report_path": str(rp),
-                "expert_usage_totals": state["expert_usage_totals"],
-                "escalations": [{"id": e["id"], "reason": e["reason"], "status": e["status"],
-                                 "usage": e.get("usage"), "seconds": e.get("seconds")} for e in state["escalations"]],
-                "rate_limits_at_start": state.get("rate_limits_at_start"), "rate_limits_at_finish": rl,
-                "hook_usage_by_model": state["hook_usage"],
-                "observation": state["observation"],
-                "verification_check": state["verification_check"],
-                "open_issues": state["open_issues"],
-                "measurement_notes": MEASUREMENT_NOTES}
+        # Compact reply: full details (observation, measurement notes) are in REPORT.md and state.json.
+        out = {"task_id": state["task_id"], "outcome": outcome, "report_path": str(rp),
+               "usage_lines": _usage_lines(state),
+               "verification": state["verification_check"].get("status"),
+               "open_issues": sorted(i["id"] for v in state["open_issues"].values() for i in v),
+               "note": "Token counts are not plan quota; details and measurement notes are in the report."}
+        if state["verification_check"].get("status") == "stale":
+            out["warning"] = state["verification_check"]["note"]
+        if state["hook_usage"]:
+            out["hook_usage_by_model"] = state["hook_usage"]
+        return out
+
+
+def _quota_line(rl) -> str:
+    if not isinstance(rl, dict) or _pct(rl) is None:
+        return "unknown"
+    return f"5h window {_pct(rl)}% used, weekly {_pct(rl, 'secondary')}% used (account-wide)"
+
+
+def _usage_lines(state: dict) -> list[str]:
+    t = state["expert_usage_totals"]
+    lines = []
+    if t["runs"]:
+        lines.append(f"Expert: {t['runs']} run(s), {t['seconds']} s, input {t['input_tokens']} "
+                     f"(cached {t['cached_input_tokens']}), output {t['output_tokens']}")
+    th = (state.get("observation") or {}).get("thread")
+    if isinstance(th, dict):
+        for m, u in (th.get("actual_tokens") or {}).items():
+            lines.append(f"This thread ({m}): {th['requests']['total']} requests, input "
+                         f"{u.get('input_tokens', 0)} (cached {u.get('cached_input_tokens', 0)}), "
+                         f"output {u.get('output_tokens', 0)}")
+    rs, rf = state.get("rate_limits_at_start"), state.get("rate_limits_at_finish")
+    if _pct(rs) is not None and _pct(rf) is not None:
+        lines.append(f"Plan 5h window (account-wide): {_pct(rs)}% -> {_pct(rf)}%")
+    w = (state.get("observation") or {}).get("run_wrapper") or {}
+    if w.get("runs"):
+        lines.append(f"Test runs via wrapper: {w['runs']}, output shown {w['shown_bytes']} of {w['raw_bytes']} bytes")
+    return lines
 
 
 def _observation(ws: str, state: dict, thread_id: str | None) -> dict:

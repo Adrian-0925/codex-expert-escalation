@@ -65,6 +65,9 @@ def main(argv: list[str] | None = None) -> int:
         s = issues.observe_run(ws, meta, parsed, strategy=a.strategy,
                                threshold=int(budget.get("max_failed_verifications_per_step", 2)))
         extra += issues.summary_lines(s)
+        if s["stale"] and not task_id:
+            extra.append("advice: no orchestrator task is active (light mode). Call orchestrator_start now, saying "
+                         "what you tried, so this can be diagnosed properly or escalated.")
     if task_id and a.step:
         extra += _record(ws, meta, parsed, reproduce=a.reproduce)
     text = runs.render(meta, parsed, extra)

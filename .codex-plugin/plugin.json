@@ -1,6 +1,6 @@
 {
   "name": "orchestrator",
-  "version": "0.5.2",
+  "version": "0.5.4",
   "description": "Executor/expert orchestration for Codex: the everyday model does the work and hands only hard sub-problems to a stronger expert model, then continues from the expert's handback.",
   "author": {
     "name": "Adrian-0925",

@@ -80,7 +80,8 @@ def observe_run(ws: Path, meta: dict, parsed: dict, strategy: str | None = None,
     out = {"new": [], "known": [], "stale": [], "passing": [], "advice": []}
     failing_keys = set()
     for b in parsed["failures_detail"]:
-        key = f"test:{b['kind']}:{b['test']}"
+        # Playwright headers carry file:line:col, which moves when code is edited; use the stable id.
+        key = f"test:{b['kind']}:{b['test_id'] if 'number' in b else b['test']}"
         failing_keys.add(key)
         iss = _find(data, key)
         evidence = b["message"] or b["text"][-300:]
@@ -110,6 +111,7 @@ def observe_run(ws: Path, meta: dict, parsed: dict, strategy: str | None = None,
             elif obs["verdict"] != "regressed":
                 iss["stale_streak"] = 0
             out["known"].append(f"{iss['id']} ({obs['verdict']})")
+        iss.pop("unconfirmed_noted", None)  # failing again: a later quiet run may note it again
         if strategy:
             iss["attempts"].append({"run_id": meta["run_id"], "code_version": cv, "strategy": strategy})
         iss["observations"].append(obs)
@@ -134,14 +136,40 @@ def observe_run(ws: Path, meta: dict, parsed: dict, strategy: str | None = None,
             f"{', '.join(out['stale'])}: the same failure has come back {threshold}+ times without new evidence "
             "or a change of strategy. Do not rerun or retry the same fix. Diagnose first (smaller reproduction, "
             "print the actual values), change the approach, or escalate with reason repeated_failure.")
+    # Only issues that failed in the previous run of this same command are worth a note, and each
+    # only once: older issues from other commands would just repeat the same line on every run.
     unconfirmed = [i["id"] for i in data["issues"].values()
                    if i.get("kind") == "test" and i["status"] in OPEN and i["key"] not in failing_keys
-                   and i.get("test_id") not in passed]
+                   and i.get("test_id") not in passed and _failed_last_with(ws, i, meta["command"])
+                   and not i.get("unconfirmed_noted")]
     if unconfirmed and not parsed.get("verbose"):
-        out["advice"].append(f"{', '.join(unconfirmed)}: not listed as failing, but this run was not verbose, so "
-                             "a pass is not confirmed. Rerun with -v to confirm.")
+        for iid in unconfirmed:
+            data["issues"][iid]["unconfirmed_noted"] = meta["run_id"]
+        shown = ", ".join(unconfirmed[:5]) + (f" and {len(unconfirmed) - 5} more" if len(unconfirmed) > 5 else "")
+        out["advice"].append(f"{shown}: not listed as failing, but this run was not verbose, so a pass is not "
+                             "confirmed. Rerun with -v to confirm.")
     save(ws, data)
     return out
+
+
+def _failed_last_with(ws: Path, iss: dict, command: list[str]) -> bool:
+    """Did this issue's latest failing observation come from a run of the same command?"""
+    last = next((o for o in reversed(iss["observations"]) if o.get("verdict") != "passing"), None)
+    if not last or not last.get("run_id"):
+        return False
+    try:
+        meta = json.loads((ws / ".relay" / "runs" / last["run_id"] / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return _same_command(meta.get("command") or [], command)
+
+
+_NOISE_FLAGS = {"-v", "--verbose", "-q", "--quiet", "-B"}
+
+
+def _same_command(a: list[str], b: list[str]) -> bool:
+    """Same command apart from verbosity flags (a -v rerun of a quiet run is the same run)."""
+    return [x for x in a if x not in _NOISE_FLAGS] == [x for x in b if x not in _NOISE_FLAGS]
 
 
 def summary_lines(s: dict) -> list[str]:

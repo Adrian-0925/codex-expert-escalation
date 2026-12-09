@@ -133,6 +133,8 @@ def status() -> dict:
         "auto_approve": bool(approvals) and all(a == AUTO_APPROVE for a in approvals),
         "legacy": _legacy(cfg, home),
         "roles": dict(load(None).roles),
+        "light_small_tasks": bool(load(None).workflow.get("light_small_tasks", True)),
+        "escalation_mode": load(None).expert.get("escalation_mode", "eager"),
         "config_path": str(config_toml()),
         "workspace_note": "A project's .relay/relay.toml, if present, overrides these roles in that project.",
     }
@@ -346,6 +348,63 @@ def set_expert(model: str, effort: str) -> dict:
     return status()
 
 
+def set_options(light_small_tasks: bool | None = None, escalation_mode: str | None = None) -> dict:
+    """Write the light-mode and escalation-mode switches to the user-level orchestrator.toml.
+
+    Escalation mode applies to tasks started afterwards. Light mode is part of the plugin's MCP
+    instructions, which Codex reads when it starts, so it takes effect after a Codex restart.
+    """
+    if escalation_mode is not None and escalation_mode not in ("eager", "balanced"):
+        raise ValueError("escalation_mode must be eager or balanced")
+    path = ensure_user_config()
+    backup = path.read_bytes()
+    try:
+        if light_small_tasks is not None:
+            _set_toml_keys(path, "workflow", {"light_small_tasks": bool(light_small_tasks)})
+        if escalation_mode is not None:
+            _set_toml_keys(path, "expert", {"escalation_mode": escalation_mode})
+    except Exception:
+        path.write_bytes(backup)
+        raise
+    return status()
+
+
+def last_task_summary(max_threads: int = 60) -> dict | None:
+    """The most recently finished orchestrator task among the projects of recent Codex threads.
+
+    Reads only: session logs give the project folders, each project's .relay/tasks gives the tasks.
+    """
+    from .observe import _events
+    from .tools import _usage_lines
+    root = codex_home() / "sessions"
+    if not root.is_dir():
+        return None
+    folders: list[Path] = []
+    for f in sorted(root.glob("*/*/*/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:max_threads]:
+        for e in _events(f):
+            if e.get("type") == "session_meta":
+                cwd = (e.get("payload") or {}).get("cwd")
+                if cwd and Path(cwd) not in folders:
+                    folders.append(Path(cwd))
+            break
+    best = None
+    for ws in folders:
+        for st_file in (ws / ".relay" / "tasks").glob("*/state.json") if (ws / ".relay" / "tasks").is_dir() else []:
+            try:
+                st = json.loads(st_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            at = (st.get("finish") or {}).get("at")
+            if st.get("status") == "finished" and at and (best is None or at > best[0]):
+                best = (at, ws, st)
+    if best is None:
+        return None
+    at, ws, st = best
+    return {"workspace": str(ws), "task_id": st["task_id"], "goal": st.get("goal"), "finished_at": at,
+            "outcome": (st.get("finish") or {}).get("outcome"), "usage_lines": _usage_lines(st),
+            "report_path": str(ws / ".relay" / "tasks" / st["task_id"] / "REPORT.md")}
+
+
 def ensure_user_config() -> Path:
     """Create the user-level orchestrator.toml if missing: from an older relay.toml when there
     is one (so existing settings carry over; renamed values are updated), else from the example."""
@@ -387,18 +446,27 @@ def _set_toml_keys_top(path: Path, values: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """`python -m relay.settings status | install-plugin [source] | uninstall-plugin | init-config
-    | set-expert <model> <effort> | auto-approve on|off`"""
+    | set-expert <model> <effort> | auto-approve on|off | light on|off | escalation eager|balanced
+    | last-task`"""
     import sys
     args = sys.argv[1:] if argv is None else argv
-    commands = ("status", "install-plugin", "uninstall-plugin", "init-config", "set-expert", "auto-approve")
+    commands = ("status", "install-plugin", "uninstall-plugin", "init-config", "set-expert", "auto-approve",
+                "light", "escalation", "last-task")
     if (not args or args[0] not in commands or (args[0] == "set-expert" and len(args) != 3)
-            or (args[0] == "auto-approve" and (len(args) != 2 or args[1] not in ("on", "off")))):
+            or (args[0] in ("auto-approve", "light") and (len(args) != 2 or args[1] not in ("on", "off")))
+            or (args[0] == "escalation" and (len(args) != 2 or args[1] not in ("eager", "balanced")))):
         print(main.__doc__)
         return 2
     if args[0] == "set-expert":
         out = set_expert(args[1], args[2])
     elif args[0] == "auto-approve":
         out = set_auto_approve(args[1] == "on")
+    elif args[0] == "light":
+        out = set_options(light_small_tasks=args[1] == "on")
+    elif args[0] == "escalation":
+        out = set_options(escalation_mode=args[1])
+    elif args[0] == "last-task":
+        out = last_task_summary()
     elif args[0] == "install-plugin":
         out = install_plugin(args[1] if len(args) > 1 else REPO_ROOT)
     elif args[0] == "uninstall-plugin":

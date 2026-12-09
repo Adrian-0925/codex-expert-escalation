@@ -30,7 +30,8 @@ or `codex exec` as a stand-in expert. Act on any `warning` first.
 
 ## 2. Work
 
-- Run tests with the wrapper command from `next` (`--step <step>`; add `--reproduce` for a run that
+- Run tests with the wrapper command from `next` (`python -m unittest -v`, or a Playwright run such as
+  `npm run test:unit` / `npx playwright test`; `--step <step>`; add `--reproduce` for a run that
   only reproduces a known failure, `--strategy "..."` when retrying a fix). It records the
   verification itself, shows every failure in full and tracks repeats as issues: follow its
   `advice:` lines. Read more of a saved log with `orchestrator_runs` instead of rerunning.

@@ -22,11 +22,11 @@ import sys
 import time
 from pathlib import Path
 
-from . import unittest_adapter
+from . import playwright_adapter, unittest_adapter
 from . import workspace as wsmod
 from .state import atomic_write, now
 
-ADAPTERS = {"unittest": unittest_adapter}
+ADAPTERS = {"unittest": unittest_adapter, "playwright": playwright_adapter}
 EST_BYTES_PER_TOKEN = 4  # rough estimate for mixed code/English text; always labelled as an estimate
 
 
@@ -59,11 +59,22 @@ def decode(raw: bytes) -> tuple[str, str]:
         return raw.decode(enc, errors="replace"), enc + " (fallback, undecodable bytes replaced)"
 
 
-def adapter_for(argv: list[str]) -> str | None:
-    for name, mod in ADAPTERS.items():
-        if mod.detect(argv):
-            return name
+def adapter_for(argv: list[str], cwd: Path | None = None) -> str | None:
+    if unittest_adapter.detect(argv):
+        return "unittest"
+    if playwright_adapter.detect(argv, cwd):
+        return "playwright"
     return None
+
+
+def resolve(argv: list[str]) -> list[str]:
+    """On Windows `npm`, `npx` and friends are .cmd files that CreateProcess finds only by full name."""
+    import shutil
+    if sys.platform == "win32" and argv and not Path(argv[0]).suffix:
+        found = shutil.which(argv[0])
+        if found:
+            return [found, *argv[1:]]
+    return argv
 
 
 def execute(ws: Path, argv: list[str], cwd: Path | None = None, timeout: float | None = None,
@@ -73,7 +84,7 @@ def execute(ws: Path, argv: list[str], cwd: Path | None = None, timeout: float |
     run_id = new_run_id()
     cwd = cwd or ws
     meta = {"run_id": run_id, "started_at": now(), "command": argv, "cwd": str(cwd), "task_id": task_id,
-            "step": step, "adapter": adapter_for(argv), "code_version": code_version(ws)}
+            "step": step, "adapter": adapter_for(argv, cwd), "code_version": code_version(ws)}
     rdir = runs_dir(ws) / run_id
     t0 = time.monotonic()
     try:
@@ -85,7 +96,7 @@ def execute(ws: Path, argv: list[str], cwd: Path | None = None, timeout: float |
         log = None
     status = "completed"
     try:
-        proc = subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen(resolve(argv), cwd=str(cwd), stdin=subprocess.DEVNULL,
                                 stdout=log if log else subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
             out, _ = proc.communicate(timeout=timeout)
@@ -165,10 +176,14 @@ def render(meta: dict, parsed: dict | None, extra: list[str] | None = None) -> s
         return "\n".join([head, cmdline, f"(raw output passed through unchanged: {why})", raw.rstrip("\n"),
                           *(extra or []), _footer(meta)])
     p = parsed
-    lines = [head, cmdline,
-             f"result: {p['summary_line']}  ->  ran {p['ran']}, passed {p['passed']}, failures {p['failures']}, "
-             f"errors {p['errors']}, skipped {p['skipped']}, expected failures {p['expected_failures']}, "
-             f"unexpected successes {p['unexpected_successes']} ({p['seconds']}s)"]
+    if "counts" in p:  # Playwright: counts by outcome, summary block shown verbatim at the end
+        counts = ", ".join(f"{v} {k}" for k, v in p["counts"].items())
+        lines = [head, cmdline, f"result: ran {p['ran']}: {counts}" + (f" ({p['seconds']})" if p.get("seconds") else "")]
+    else:
+        lines = [head, cmdline,
+                 f"result: {p['summary_line']}  ->  ran {p['ran']}, passed {p['passed']}, failures {p['failures']}, "
+                 f"errors {p['errors']}, skipped {p['skipped']}, expected failures {p['expected_failures']}, "
+                 f"unexpected successes {p['unexpected_successes']} ({p['seconds']}s)"]
     for s in p["skipped_detail"]:
         lines.append(f"skipped: {s['test']}: {s['reason']}")
     if p["skipped"] and not p["skipped_detail"]:
@@ -177,7 +192,9 @@ def render(meta: dict, parsed: dict | None, extra: list[str] | None = None) -> s
         lines.append(f"other output, verbatim ({len(p['warnings'])} warning(s) among it):")
         lines += p["other_output"]
     for b in p["failures_detail"]:
-        lines += ["", f"{b['kind']}: {b['test']}", b["text"]]
+        lines += ["", b["text"]] if "counts" in p else ["", f"{b['kind']}: {b['test']}", b["text"]]
+    if "counts" in p:
+        lines += ["", "summary, verbatim:", p["summary_line"]]
     lines += extra or []
     lines.append(_footer(meta))
     text = "\n".join(lines)
@@ -254,6 +271,29 @@ def expand(ws: Path, run_id: str, start: int = 1, count: int = 200) -> dict:
     sel = lines[start - 1: start - 1 + count]
     return {"run_id": run_id, "started_at": meta["started_at"], "start": start, "end": start + len(sel) - 1,
             "total_lines": len(lines), "text": "\n".join(f"{start + k:>6}: {l}" for k, l in enumerate(sel))}
+
+
+def prune(ws: Path, keep_runs: int = 50, keep_days: float = 14, protect_task: str | None = None) -> list[str]:
+    """Delete old raw logs. A run goes only if it is older than keep_days, is not among the newest
+    keep_runs and does not belong to protect_task (the active task). Returns the deleted run ids."""
+    import shutil
+    d = runs_dir(ws)
+    if not d.is_dir():
+        return []
+    cutoff = time.time() - keep_days * 86400
+    deleted = []
+    for rdir in sorted((p for p in d.iterdir() if p.is_dir()), reverse=True)[keep_runs:]:
+        try:
+            meta = json.loads((rdir / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            meta = {}
+        if protect_task and meta.get("task_id") == protect_task:
+            continue
+        if rdir.stat().st_mtime >= cutoff:
+            continue
+        shutil.rmtree(rdir, ignore_errors=True)
+        deleted.append(rdir.name)
+    return deleted
 
 
 def latest(ws: Path, task_id: str | None = None) -> dict | None:

@@ -267,7 +267,7 @@ class UsageHookTests(RelayTestBase):
         r = self.run_hook(payload)
         self.assertEqual((r.returncode, r.stdout), (0, ""))
         log = Path(self.ws, ".relay", "usage-hook.jsonl")
-        self.assertFalse(log.exists())  # no active task -> nothing logged
+        self.assertFalse(log.exists())  # no .relay folder yet (project not using the plugin) -> nothing logged
         self.start()
         self.run_hook(payload)
         self.run_hook({**payload, "model": "gpt-6.2-astra", "agent_type": "orchestrator_expert"})
@@ -295,6 +295,85 @@ class UsageHookTests(RelayTestBase):
         subprocess.run([sys.executable, tool, "remove"], env=env, check=True, capture_output=True)
         self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")), original)
         self.assertTrue(list(home.glob("hooks.json.relay-backup-*")))
+
+    def test_hooks_tool_manages_rewrite_hook_separately(self):
+        home = Path(self.tmp, "codexhome2")
+        home.mkdir()
+        env = {**os.environ, "CODEX_HOME": str(home)}
+        tool = str(ROOT / "scripts" / "hooks_tool.py")
+        subprocess.run([sys.executable, tool, "add", "all"], env=env, check=True, capture_output=True)
+        data = json.loads((home / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["hooks"]["PreToolUse"][0]["matcher"], "Bash")
+        self.assertIn("orchestrator_rewrite_hook.py", data["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+        self.assertEqual(len(data["hooks"]["PostModelRequest"]), 1)
+        subprocess.run([sys.executable, tool, "remove", "rewrite"], env=env, check=True, capture_output=True)
+        data = json.loads((home / "hooks.json").read_text(encoding="utf-8"))
+        self.assertNotIn("PreToolUse", data["hooks"])
+        self.assertEqual(len(data["hooks"]["PostModelRequest"]), 1)
+        self.assertEqual(subprocess.run([sys.executable, tool, "add", "bogus"], env=env,
+                                        capture_output=True).returncode, 2)
+
+
+class RewriteHookTests(RelayTestBase):
+    def run_hook(self, payload):
+        raw = payload if isinstance(payload, str) else json.dumps(payload)
+        r = subprocess.run([sys.executable, str(ROOT / "orchestrator_rewrite_hook.py")], input=raw,
+                           capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0)
+        return json.loads(r.stdout) if r.stdout.strip() else None
+
+    def payload(self, command, tool="Bash", **extra):
+        return {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": self.ws,
+                "tool_input": {"command": command, **extra}}
+
+    def test_plain_unittest_command_is_wrapped(self):
+        out = self.run_hook(self.payload("python -m unittest -v tests.test_x", timeout_ms=5000))
+        spec = out["hookSpecificOutput"]
+        self.assertEqual((spec["hookEventName"], spec["permissionDecision"]), ("PreToolUse", "allow"))
+        new = spec["updatedInput"]["command"]
+        self.assertTrue(new.startswith('python -X utf8 "'))
+        self.assertIn("orchestrator_run.py", new)
+        self.assertTrue(new.endswith(" -- python -m unittest -v tests.test_x"))
+        self.assertEqual(spec["updatedInput"]["timeout_ms"], 5000)  # other input fields kept
+
+    def test_setup_statements_are_kept_and_only_the_last_is_wrapped(self):
+        script = ("$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new()\r\n"
+                  "$env:E2E_PORT='5183'; $env:Path = 'C:\\tools;' + $env:Path\r\n"
+                  "  npx playwright test --project chromium\r\n")
+        new = self.run_hook(self.payload(script))["hookSpecificOutput"]["updatedInput"]["command"]
+        head = script[: script.index("  npx")]
+        self.assertTrue(new.startswith(head + '  python -X utf8 "'), new)
+        self.assertTrue(new.endswith(" -- npx playwright test --project chromium\r\n"), new)
+        self.assertIn("$env:E2E_PORT='5183'; $env:Path = 'C:\\tools;' + $env:Path\r\n", new)
+        new = self.run_hook(self.payload("$env:X=1; python -m unittest"))["hookSpecificOutput"]["updatedInput"]["command"]
+        self.assertTrue(new.startswith('$env:X=1; python -X utf8 "'), new)
+        # A final `exit $LASTEXITCODE` stays: the wrapper exits with the command's own code.
+        new = self.run_hook(self.payload("$env:X=1\nnpx playwright test\nexit $LASTEXITCODE\n"))
+        new = new["hookSpecificOutput"]["updatedInput"]["command"]
+        self.assertTrue(new.startswith('$env:X=1\npython -X utf8 "'), new)
+        self.assertTrue(new.endswith(" -- npx playwright test\nexit $LASTEXITCODE\n"), new)
+        self.assertIsNone(self.run_hook(self.payload("npx playwright test\nexit $code")))
+
+    def test_playwright_script_is_wrapped_only_when_it_runs_playwright(self):
+        Path(self.ws, "package.json").write_text(json.dumps(
+            {"scripts": {"test:e2e": "playwright test", "build": "vite build"}}), encoding="utf-8")
+        self.assertIsNotNone(self.run_hook(self.payload("npm run test:e2e")))
+        self.assertIsNotNone(self.run_hook(self.payload("npx playwright test --project chromium")))
+        self.assertIsNone(self.run_hook(self.payload("npm run build")))
+
+    def test_left_alone(self):
+        for cmd in ("git status", "python script.py", "python -m pytest",
+                    "python -m unittest; rm -rf x", "python -m unittest | Select-Object -Last 5",
+                    "python -m unittest 2>&1", "cd tests && python -m unittest",
+                    "python -m unittest\nwhoami", "$env:X = 'a;b\n'python -m unittest",
+                    "$x = @'\nhi\n'@\npython -m unittest", "Get-ChildItem |\npython -m unittest",
+                    "foreach ($i in 1..2) {\npython -m unittest\n}", "$s = 'x\npython -m unittest",
+                    "$env:X=1\npython -m unittest $env:Y",
+                    'python -X utf8 "C:/p/orchestrator_run.py" -- python -m unittest', ""):
+            self.assertIsNone(self.run_hook(self.payload(cmd)), cmd)
+        self.assertIsNone(self.run_hook(self.payload("python -m unittest", tool="apply_patch")))
+        self.assertIsNone(self.run_hook({"tool_name": "Bash", "tool_input": "python -m unittest"}))
+        self.assertIsNone(self.run_hook("not json"))
 
 
 class SingleModelTests(RelayTestBase):
@@ -629,6 +708,37 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.requests(), [{"method": "config/batchWrite", "params": {
             "edits": [{"keyPath": "plugins.orchestrator@codex-orchestrator.enabled", "mergeStrategy": "upsert", "value": True}],
             "reloadUserConfig": True}}])
+
+    def test_panel_options_write_user_config(self):
+        st = self.settings.set_options(light_small_tasks=False, escalation_mode="balanced")
+        self.assertFalse(st["light_small_tasks"])
+        self.assertEqual(st["escalation_mode"], "balanced")
+        text = self.relay_toml.read_text(encoding="utf-8")  # the settings file in use (CONFIG_TOML)
+        self.assertIn("light_small_tasks = false", text)
+        self.assertIn('escalation_mode = "balanced"', text)
+        st = self.settings.set_options(light_small_tasks=True)
+        self.assertTrue(st["light_small_tasks"])
+        self.assertEqual(st["escalation_mode"], "balanced")
+        with self.assertRaises(ValueError):
+            self.settings.set_options(escalation_mode="wild")
+
+    def test_last_task_summary_finds_newest_finished_task(self):
+        ws = Path(self.tmp, "proj")
+        for tid, at in (("t-old", "2026-12-01T10:00:00+0000"), ("t-new", "2026-12-02T10:00:00+0000")):
+            d = ws / ".relay" / "tasks" / tid
+            d.mkdir(parents=True)
+            d.joinpath("state.json").write_text(json.dumps({
+                "task_id": tid, "status": "finished", "goal": "g " + tid,
+                "finish": {"outcome": "completed", "at": at},
+                "expert_usage_totals": {"runs": 0}, "observation": {}}), encoding="utf-8")
+        day = self.home / "sessions" / "2026" / "12" / "02"
+        day.mkdir(parents=True)
+        day.joinpath("rollout-x-01eeeeee-0000-7000-8000-000000000005.jsonl").write_text(
+            json.dumps({"type": "session_meta", "payload": {"cwd": str(ws)}}) + "\n", encoding="utf-8")
+        s = self.settings.last_task_summary()
+        self.assertEqual(s["task_id"], "t-new")
+        self.assertEqual(s["goal"], "g t-new")
+        self.assertIsInstance(s["usage_lines"], list)
 
     def test_auto_approve_only_touches_the_plugin_server(self):
         self.plugin_config(enabled=True)

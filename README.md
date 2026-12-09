@@ -156,7 +156,7 @@ python -m relay.settings auto-approve on
 用量的含义与局限：
 
 - 专家 token（input / cached / output / reasoning）来自 `codex exec --json` 事件流，属于实测值。
-- 执行模型（Desktop 线程）的 token：从该线程自己的本机会话日志只读读取（`~/.codex/sessions/.../rollout-*-<线程id>.jsonl`），只算任务时间窗口内的部分；云端线程没有本机日志，显示 unknown。失败或重试的模型请求不在日志里，要信任可选的用量 hook（`python scripts\hooks_tool.py add`）才有。
+- 执行模型（Desktop 线程）的 token：从该线程自己的本机会话日志只读读取（`~/.codex/sessions/.../rollout-*-<线程id>.jsonl`），只算任务时间窗口内的部分；云端线程没有本机日志，显示 unknown。失败或重试的模型请求不在日志里，要信任可选的用量 hook（`python scripts\hooks_tool.py add`）才有：装了之后，凡是有 `.relay` 目录的项目（包括轻量模式、没开任务的线程）每个请求记一行状态和用量，观察结果按线程和时间窗口列出各状态的请求数，日志超过 5 MB 自动轮换。
 - 订阅限额只有百分比，覆盖账号在该窗口内的全部使用，粒度粗；token 数不等于订阅额度；本项目不计算节省比例。
 
 ## 额度优化（0.5.0，第一版）
@@ -170,7 +170,8 @@ python -m relay.settings auto-approve on
 - **项目文档索引**：`orchestrator_index`。给项目 Markdown 文档建"标题 → 行号"索引，按文件哈希自动失效重建，线程只读需要的几行。
 - **切换成本**：`scripts/routing_cost.py` 统计会话日志。实测中途换模型或推理强度后，下一次请求的缓存命中中位数只有约 10%（不换时约 99.5%），所以线程开始时就选定模型和强度，难点交给专家，主线程不换。
 - **轻量模式**（默认开）：一两个文件、没有难点的小改动不开任务账本，只用包装命令跑测试，省掉开始和结束两次调用；出现难点、失败反复或改动变大时转到完整流程。`orchestrator.toml` 里 `[workflow] light_small_tasks = false` 可关掉。
-- 第一版只适配 Python `unittest`。
+- 适配器：Python `unittest`，以及 Playwright Test（`playwright test`，或运行它的 `npm`/`pnpm`/`yarn` 脚本）。按本机 Codex 日志统计选的（Playwright 输出 2,611 次、unittest 156 次、pytest 0 次）；其他命令原样透传。
+- **自动改用包装命令的 hook**（可选，默认不装）：`python scripts\hooks_tool.py add rewrite`，然后在 Codex 里信任它。线程自己敲的测试命令会被改成走包装命令：脚本前面设置环境变量、输出编码等语句原样保留，只改最后一条测试命令（后面跟一句 `exit $LASTEXITCODE` 也可以）。复合写法（管道、`&&`、重定向、here-string 等）原样放行，hook 出错也放行。注意：Codex 要求改写命令时同时给出 `permissionDecision: "allow"`，所以被改写的测试命令可能不再弹审批（沙箱照常生效）。`python scripts\hooks_tool.py remove rewrite` 移除。
 
 ## 已知限制
 
@@ -202,7 +203,7 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\uninstall.ps1
 
 先备份 `config.toml`，再通过 Codex 的接口卸载插件（`plugin/uninstall`，Codex 会删掉自己的插件复制件）并移除 `codex-orchestrator` 插件源；本目录不动。旧版直接注册的 `[mcp_servers.relay]` 表和 skill 复制件如果还在，也一并删除。最后删掉 orchestrator_expert agent 和两个快捷方式。`%USERPROFILE%\.codex\relay\` 里的设置和项目里的 `.relay/` 记录保留，需要的话手动删除。
 只想临时停用的话，用插件开关就够了，不用卸载。
-若装了用量 hook：`python D:\Orchestrator\scripts\hooks_tool.py remove`。
+若装了可选 hook：`python D:\Orchestrator\scripts\hooks_tool.py remove all`。
 需要精确回到安装前的文件，可把最新的 `config.toml.relay-backup-<时间>` 复制回 `config.toml`（会丢掉之后对该文件的其他改动）。
 
 ## 许可证与声明
@@ -220,6 +221,8 @@ relay/              MCP 服务与编排逻辑（仅标准库；代码包名沿�
   handoff.py        交接文件（8 节）
   templates/, schemas/  专家协议与输出 schema
   usage_hook.py     可选 PostModelRequest 用量 hook
+  rewrite_hook.py   可选 PreToolUse hook：测试命令自动走包装命令
+  unittest_adapter.py, playwright_adapter.py  输出适配器
 orchestrator_mcp.py        MCP 入口
 .codex-plugin/      插件清单 plugin.json（名称、版本、skill 与 MCP 入口、显示信息）
 .agents/plugins/    插件源清单 marketplace.json（codex-orchestrator，只含 orchestrator 一个插件）

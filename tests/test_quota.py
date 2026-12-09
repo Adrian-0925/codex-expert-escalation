@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -15,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from relay import issues, observe, run_cli, runs, tools, unittest_adapter  # noqa: E402
+from relay import issues, observe, run_cli, runs, tools, unittest_adapter, usage_hook  # noqa: E402
 
 PY = sys.executable
 
@@ -173,6 +174,27 @@ class RunWrapperTests(WorkspaceBase):
         self.assertIn("test_ok_5", found["text"])
         self.assertIn("ok", runs.expand(self.ws, run_id, 1, 5)["text"])
 
+    def test_crlf_output_is_not_doubled(self):
+        out = self.wrap(PY, "-c", "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\r\\r\\nc\\n')")[1]
+        self.assertNotIn("\r", out)
+        self.assertIn("a\nb\nc", out)
+
+    def test_prune_keeps_newest_recent_and_active_task_runs(self):
+        for _ in range(4):
+            self.wrap(PY, "-c", "print(1)")
+        ids = [r["run_id"] for r in runs.list_runs(self.ws)]  # newest first
+        old = time.time() - 30 * 86400
+        for rid in ids:
+            os.utime(self.ws / ".relay" / "runs" / rid, (old, old))
+        meta_p = self.ws / ".relay" / "runs" / ids[3] / "meta.json"
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        meta["task_id"] = "T-active"
+        meta_p.write_text(json.dumps(meta), encoding="utf-8")
+        deleted = runs.prune(self.ws, keep_runs=1, keep_days=14, protect_task="T-active")
+        self.assertEqual(sorted(deleted), sorted(ids[1:3]))
+        left = {r["run_id"] for r in runs.list_runs(self.ws)}
+        self.assertEqual(left, {ids[0], ids[3]})
+
     def test_each_run_has_its_own_record(self):
         self.wrap(PY, "-m", "unittest")
         self.wrap(PY, "-m", "unittest")
@@ -298,6 +320,10 @@ class IssueTests(WorkspaceBase):
         _, out = self.wrap(PY, "-m", "unittest")
         self.assertIn("a pass is not confirmed", out)
         self.assertEqual(issues.load(self.ws)["issues"]["I1"]["status"], "open")
+        _, out = self.wrap(PY, "-m", "unittest")
+        self.assertNotIn("a pass is not confirmed", out)  # said once, not on every run
+        _, out = self.wrap(PY, "-c", "print('Ran 1 test in 0.0s')")
+        self.assertNotIn("I1", out)  # other commands never mention it
 
     def test_review_findings_are_not_reported_twice(self):
         a = tools.orchestrator_issue({"workspace": str(self.ws), "action": "report",
@@ -377,6 +403,32 @@ class ObserveTests(WorkspaceBase):
         self.assertEqual(o["subagents"][0]["source"], "guardian_review")
         self.assertNotIn("SECRET", json.dumps(o))
 
+    def test_failed_requests_come_from_the_usage_hook_log(self):
+        home = Path(os.environ["CODEX_HOME"])
+        tid = "01dddddd-0000-7000-8000-000000000004"
+        _rollout(home, tid)
+        base = {"hook_event_name": "PostModelRequest", "cwd": str(self.ws), "session_id": tid, "model": "m"}
+        self.assertIsNone(usage_hook.handle(base))  # no .relay folder: not a project using the plugin
+        (self.ws / ".relay").mkdir()
+        for status in ("ok", "ok", "error", "retry"):
+            usage_hook.handle({**base, "status": status})
+        usage_hook.handle({**base, "session_id": "other-thread", "status": "error"})
+        lines = (self.ws / ".relay" / "usage-hook.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertIsNone(json.loads(lines[0])["task_id"])  # light mode: logged without a task
+        fr = observe.observe(self.ws, tid)["thread"]["requests"]["failed_or_retried"]
+        self.assertEqual((fr["requests_logged"], fr["not_ok"]), (4, 2))
+        self.assertEqual(fr["by_status"], {"ok": 2, "error": 1, "retry": 1})
+        # Entries before the observation window are left out.
+        self.assertIsNone(usage_hook.request_status(self.ws, tid, time.time() + 3600))
+
+    def test_usage_hook_log_rotates(self):
+        (self.ws / ".relay").mkdir()
+        log = self.ws / ".relay" / "usage-hook.jsonl"
+        log.write_text("x" * (usage_hook.MAX_BYTES + 1), encoding="utf-8")
+        usage_hook.handle({"cwd": str(self.ws), "session_id": "t", "status": "ok"})
+        self.assertTrue((self.ws / ".relay" / "usage-hook.jsonl.1").is_file())
+        self.assertEqual(len(log.read_text(encoding="utf-8").splitlines()), 1)
+
     def test_no_log_is_unknown(self):
         o = observe.observe(self.ws, "01bbbbbb-0000-7000-8000-000000000009")
         self.assertIn("unknown", o["thread"])
@@ -417,6 +469,28 @@ class AuditTests(WorkspaceBase):
         self.assertEqual(r["own_injection"]["changed_since_last_audit"], "first audit")
         self.assertEqual(audit.audit(self.ws, home)["own_injection"]["changed_since_last_audit"], False)
         self.assertIn("unknown", r["measured_injection"])
+
+
+class MemoryAuditTests(WorkspaceBase):
+    def test_memory_files_and_reads_are_reported(self):
+        from relay import audit
+        home = Path(os.environ["CODEX_HOME"])
+        (home / "memories" / "rollout_summaries").mkdir(parents=True)
+        (home / "memories" / "MEMORY.md").write_text("m" * 20000, encoding="utf-8")
+        (home / "memories" / "rollout_summaries" / "a.md").write_text("s" * 300, encoding="utf-8")
+        (home / "config.toml").write_text("[features]\nmemories = true\n", encoding="utf-8")
+        f = _rollout(home, "01dddddd-0000-7000-8000-000000000004")
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"timestamp": "2026-12-08T10:00:09Z", "type": "event_msg", "payload": {
+                "type": "item_completed", "item": {"type": "CommandExecution", "exit_code": 0,
+                                                   "command": ["pwsh", "-Command", r"Get-Content C:\u\.codex\memories\MEMORY.md"],
+                                                   "aggregated_output": "x" * 9000}}}) + "\n")
+        m = audit.codex_memories(home)
+        self.assertEqual(m["files_bytes"]["MEMORY.md"], 20000)
+        self.assertEqual(m["rollout_summaries"], {"count": 1, "bytes": 300})
+        self.assertTrue(m["enabled"]["features.memories"])
+        self.assertEqual(m["threads_reading_memories"], 1)
+        self.assertEqual(m["avg_bytes_read_per_reading_thread"], 9000)
 
 
 class IndexTests(WorkspaceBase):

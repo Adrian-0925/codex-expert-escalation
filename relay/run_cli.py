@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -70,12 +71,19 @@ def main(argv: list[str] | None = None) -> int:
                          "what you tried, so this can be diagnosed properly or escalated.")
     if task_id and a.step:
         extra += _record(ws, meta, parsed, reproduce=a.reproduce)
-    text = runs.render(meta, parsed, extra)
+    # Raw output keeps its own CRLFs; text-mode stdout would turn each into CR CR LF on Windows.
+    text = re.sub(r"\r+\n", "\n", runs.render(meta, parsed, extra))
     sys.stdout.write(text + "\n")
     sys.stdout.flush()
     if meta.get("log_saved"):
         meta["shown_bytes"] = len(text.encode("utf-8")) + 1
         atomic_write(Path(meta["raw_log"]).parent / "meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
+    try:
+        from .config import load
+        wf = load(str(ws)).workflow
+        runs.prune(ws, int(wf.get("run_log_keep_runs", 50)), float(wf.get("run_log_keep_days", 14)), task_id)
+    except Exception:  # noqa: BLE001 - housekeeping must never change the command's result
+        pass
     code = meta.get("exit_code")
     return code if isinstance(code, int) else 1
 

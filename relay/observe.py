@@ -276,6 +276,10 @@ def observe(ws: Path, thread_id: str | None, since: str | None = None, task_id: 
     else:
         out["thread"] = summarise_rollout(path, since=since)
         out["subagents"] = subagents(thread_id, since=since) or []
+        from .usage_hook import request_status  # late import: usage_hook imports _ts from here
+        hooked = request_status(ws, thread_id, _ts(since))
+        if hooked:
+            out["thread"]["requests"]["failed_or_retried"] = hooked
     out["expert_runs"] = expert_runs(ws, task_id)
     out["run_wrapper"] = wrapper_savings(ws, task_id)
     return out

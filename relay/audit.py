@@ -12,6 +12,7 @@ Looks at what Codex puts in front of the model on every turn and reports, withou
 - possible conflicts (two rules on the same topic, one negated) - flagged for a human, not decided;
 - stale references (paths that no longer exist, tool names this plugin no longer has);
 - skills: how many descriptions are always listed and how large they are (bodies load on demand);
+- Codex's own memory files: their size and how much of them recent threads read;
 - this plugin's own instructions and tool definitions: size and whether they changed since the last
   audit (a change re-sends that prefix uncached once; within a version it never changes).
 
@@ -216,6 +217,47 @@ def stale_refs(files: list[dict], ws: Path) -> list[dict]:
     return out[:50]
 
 
+MEMORY_HINT = re.compile(r"[\\/]\.codex[\\/]memories[\\/]", re.I)
+
+
+def codex_memories(home: Path, recent: int = 30) -> dict:
+    """Codex's own memory files (a Codex feature, not this plugin): their size, and how much of them
+    recent threads actually read through shell commands. Reported only; never changed."""
+    cfg = _toml(home / "config.toml")
+    mdir = home / "memories"
+    files = {}
+    for name in ("MEMORY.md", "memory_summary.md", "raw_memories.md"):
+        f = mdir / name
+        if f.is_file():
+            files[name] = f.stat().st_size
+    summaries = list((mdir / "rollout_summaries").glob("*")) if (mdir / "rollout_summaries").is_dir() else []
+    threads = reading = 0
+    read_bytes = []
+    root = home / "sessions"
+    if root.is_dir():
+        for f in sorted(root.glob("*/*/*/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:recent]:
+            threads += 1
+            b = 0
+            for e in observe._events(f):
+                it = (e.get("payload") or {}).get("item") or {}
+                if it.get("type") == "CommandExecution" and MEMORY_HINT.search(" ".join(it.get("command") or [])):
+                    b += observe._size(it.get("aggregated_output"))
+            if b:
+                reading += 1
+                read_bytes.append(b)
+    avg = int(sum(read_bytes) / len(read_bytes)) if read_bytes else 0
+    return {
+        "enabled": {"features.memories": (cfg.get("features") or {}).get("memories"),
+                    "memories.use_memories": (cfg.get("memories") or {}).get("use_memories"),
+                    "memories.generate_memories": (cfg.get("memories") or {}).get("generate_memories")},
+        "files_bytes": files,
+        "rollout_summaries": {"count": len(summaries), "bytes": sum(p.stat().st_size for p in summaries if p.is_file())},
+        "recent_threads": threads, "threads_reading_memories": reading,
+        "avg_bytes_read_per_reading_thread": avg, "avg_est_tokens": avg // EST,
+        "note": "Codex feature, outside this plugin; reads counted from shell commands touching .codex/memories",
+    }
+
+
 def own_injection(home: Path) -> dict:
     from .mcp_server import INSTRUCTIONS, tool_list
     tools = json.dumps(tool_list(), ensure_ascii=False, sort_keys=True)
@@ -293,6 +335,12 @@ def audit(ws: Path, home: Path | None = None) -> dict:
         suggestions.append(f"{len(con)} possible conflict(s): read both lines and keep the one you mean.")
     if stale:
         suggestions.append(f"{len(stale)} stale reference(s): update or remove them.")
+    mem = codex_memories(home)
+    if mem["threads_reading_memories"] and mem["avg_bytes_read_per_reading_thread"] > 8000:
+        suggestions.append(f"{mem['threads_reading_memories']} of the last {mem['recent_threads']} threads read Codex's "
+                           f"memory files, ~{mem['avg_bytes_read_per_reading_thread']} bytes each (MEMORY.md is "
+                           f"{mem['files_bytes'].get('MEMORY.md', 0)} bytes). If much of it is stale, prune it in "
+                           "Codex's memory settings; this plugin does not touch it.")
     tier = cfg.get("service_tier")
     if any(t not in ("default", None) for t in recent):
         suggestions.append("Some recent threads ran on a faster speed tier; check how your plan charges it.")
@@ -311,6 +359,7 @@ def audit(ws: Path, home: Path | None = None) -> dict:
         "duplicates": dup,
         "possible_conflicts": con,
         "stale_references": stale,
+        "codex_memories": mem,
         "own_injection": own_injection(home),
         "suggestions": suggestions,
     }

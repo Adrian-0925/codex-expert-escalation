@@ -125,7 +125,8 @@ SCHEMAS = {
                        "log (substring or regex, with line numbers and context), or expand a line range. Each run "
                        "has its own id and timestamp; results from older runs are never reused. "
                        f'Run tests through the wrapper in your shell: python -X utf8 "{RUN_WRAPPER}" '
-                       "[--step <plan step>] -- python -m unittest -v (it shows every failure in full, keeps the "
+                       "[--step <plan step>] -- python -m unittest -v (or -- npm run <test script> / npx playwright test; it "
+                       "shows every failure in full, keeps the "
                        "raw log and flags repeated failures; without a task it records nothing else). A small "
                        "change done this way that turns hard, repeats a failure or grows past two files: switch to "
                        "orchestrator_start.",

@@ -95,6 +95,10 @@ DEFAULTS: dict = {
         # Small changes (one or two files, nothing hard) skip the task ledger: the thread only runs
         # tests through the run wrapper. Saves the start/finish requests and the skill read.
         "light_small_tasks": True,
+        # Raw run logs (.relay/runs) are deleted when older than run_log_keep_days AND not among the
+        # newest run_log_keep_runs AND not part of the active task.
+        "run_log_keep_runs": 50,
+        "run_log_keep_days": 14,
     },
     "usage": {
         # Read ChatGPT plan rate-limit percentages through `codex app-server`

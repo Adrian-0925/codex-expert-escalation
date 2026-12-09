@@ -34,6 +34,8 @@ extra_args = []
 
 [workflow]
 light_small_tasks = true             # small changes: no task, only the run wrapper
+run_log_keep_runs = 50                # raw run logs: always keep the newest 50 ...
+run_log_keep_days = 14                # ... and anything newer than 14 days (and the active task's)
 
 [context]
 max_diff_chars = 20000

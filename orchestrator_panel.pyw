@@ -1,4 +1,5 @@
-"""Codex Orchestrator control panel: the on/off switch and the expert model. Run with pythonw (no console).
+"""Codex Orchestrator control panel: the on/off switch, the expert model, the working-style switches
+(light mode, eager escalation, tool auto-approve) and the last task's usage. Run with pythonw (no console).
 
 Codex Desktop reads the switch when it starts, so switching here takes effect after a restart
 (when Orchestrator is installed as a plugin, Codex's own Settings > Plugins toggle is the direct way); the
@@ -48,7 +49,7 @@ class Panel:
         self.state_var = tk.StringVar(value="读取中…")
         ttk.Label(f, textvariable=self.state_var, font=("Microsoft YaHei UI", 13, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w")
-        self.toggle_btn = ttk.Button(f, text="…", width=14, command=self.toggle, state="disabled")
+        self.toggle_btn = ttk.Button(f, text="…", width=18, command=self.toggle, state="disabled")
         self.toggle_btn.grid(row=0, column=3, sticky="e")
 
         ttk.Label(f, text="专家模型（处理难点）").grid(row=1, column=0, sticky="w", pady=(14, 4))
@@ -60,16 +61,39 @@ class Panel:
         self.save_btn = ttk.Button(f, text="保存", command=self.save, state="disabled")
         self.save_btn.grid(row=1, column=3, sticky="e", pady=(14, 4))
 
+        opts = ttk.Frame(f)
+        opts.grid(row=2, column=0, columnspan=4, sticky="w", pady=(10, 0))
+        self.light_var = tk.BooleanVar(value=True)
+        self.eager_var = tk.BooleanVar(value=True)
+        self.approve_var = tk.BooleanVar(value=True)
+        self.light_chk = ttk.Checkbutton(opts, text="小改动轻量模式（不开任务账本）", variable=self.light_var,
+                                         command=self.set_light)
+        self.eager_chk = ttk.Checkbutton(opts, text="积极找专家（难点先交专家）", variable=self.eager_var,
+                                         command=self.set_eager)
+        self.approve_chk = ttk.Checkbutton(opts, text="工具免确认", variable=self.approve_var,
+                                           command=self.set_approve)
+        for i, w in enumerate((self.light_chk, self.eager_chk, self.approve_chk)):
+            w.grid(row=0, column=i, sticky="w", padx=(0, 14))
+
+        last = ttk.Frame(f)
+        last.grid(row=3, column=0, columnspan=4, sticky="we", pady=(12, 0))
+        ttk.Label(last, text="最近一个任务", font=("Microsoft YaHei UI", 10, "bold")).grid(row=0, column=0, sticky="w")
+        ttk.Button(last, text="刷新", width=6, command=self.load_last).grid(row=0, column=1, sticky="w", padx=8)
+        self.last_var = tk.StringVar(value="读取中…")
+        ttk.Label(last, textvariable=self.last_var, wraplength=560, justify="left").grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
         self.note_var = tk.StringVar(value="")
         ttk.Label(f, textvariable=self.note_var, foreground="#666", wraplength=560, justify="left").grid(
             row=4, column=0, columnspan=3, sticky="w", pady=(12, 0))
         self.restart_btn = ttk.Button(f, text="重启 Codex", command=self.restart, state="disabled")
         self.restart_btn.grid(row=4, column=3, sticky="se", pady=(12, 0))
         self.load()
+        self.load_last()
 
     # --- background work ---------------------------------------------------------------
     def run(self, work, done, busy_text):
-        for b in (self.toggle_btn, self.save_btn, self.restart_btn):
+        for b in (self.toggle_btn, self.save_btn, self.restart_btn, self.light_chk, self.eager_chk, self.approve_chk):
             b.configure(state="disabled")
         self.note_var.set(busy_text)
 
@@ -145,6 +169,11 @@ class Panel:
             self.toggle_btn.configure(text="关闭 Orchestrator" if on else "开启 Orchestrator", state="normal")
         self.save_btn.configure(state="normal")
         self.restart_btn.configure(state="normal")
+        for w in (self.light_chk, self.eager_chk, self.approve_chk):
+            w.configure(state="normal")
+        self.light_var.set(bool(st.get("light_small_tasks", True)))
+        self.eager_var.set(st.get("escalation_mode", "eager") == "eager")
+        self.approve_var.set(bool(st.get("auto_approve")))
         lines = []
         if st.get("mode") in ("plugin", "both"):
             lines.append("Orchestrator 以 Codex 插件形式安装：推荐直接在 Codex「设置 → Plugins」里开关，即时生效。")
@@ -155,6 +184,7 @@ class Panel:
         lines += [
             "这里的开关要在 Codex Desktop 重启后才生效（点右边「重启 Codex」）。",
             "专家模型保存后，对之后新开始的 orchestrator 任务生效，不用重启。",
+            "积极找专家：对之后新开始的任务生效。轻量模式、工具免确认：重启 Codex 后生效。",
             "执行模型就是 Codex 对话右下角选的模型，在 Codex 里直接换。",
             "使用：插件开着时，在 Codex 的 Work 里直接写改代码的任务就会自动用 orchestrator 模式；也可以输入 $orchestrator 手动指定。",
             "设置文件：" + st.get("config_path", ""),
@@ -193,6 +223,38 @@ class Panel:
                 messagebox.showwarning("Codex Orchestrator", "没有找到 Codex Desktop。")
 
         self.run(settings.restart_codex, done, "等待 Codex 退出（文件 → 退出）…退出后会自动重新打开。")
+
+    def set_light(self):
+        on = self.light_var.get()
+        self.run(lambda: settings.set_options(light_small_tasks=on), self.show, "正在保存轻量模式…")
+
+    def set_eager(self):
+        mode = "eager" if self.eager_var.get() else "balanced"
+        self.run(lambda: settings.set_options(escalation_mode=mode), self.show, "正在保存升级方式…")
+
+    def set_approve(self):
+        on = self.approve_var.get()
+        self.run(lambda: (settings.set_auto_approve(on), settings.status())[1], self.show, "正在保存工具免确认…")
+
+    def load_last(self):
+        def done(s):
+            if not s:
+                self.last_var.set("还没有结束过的 orchestrator 任务。")
+                return
+            lines = [f"{s['finished_at']}  {s['outcome']}  {s['workspace']}", f"目标：{s['goal']}"]
+            lines += [f"· {l}" for l in s["usage_lines"]] or ["· （没有用量数据）"]
+            lines.append("报告：" + s["report_path"])
+            self.last_var.set("\n".join(lines))
+
+        def target():
+            try:
+                res = settings.last_task_summary()
+            except Exception as exc:  # noqa: BLE001
+                res = {"finished_at": "", "outcome": "", "workspace": "", "goal": f"读取失败：{exc}",
+                       "usage_lines": [], "report_path": ""}
+            self.results.put((done, res, None))
+
+        threading.Thread(target=target, daemon=True).start()
 
     def save(self):
         model, effort = self.model_box.get().strip(), effort_value(self.effort_box.get())

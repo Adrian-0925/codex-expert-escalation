@@ -125,19 +125,25 @@ class AppServer:
             return msg.get("result") or {}
 
     def __enter__(self):
-        self.request("initialize", {"clientInfo": {"name": "codex-orchestrator", "version": __version__}})
-        self._send({"method": "initialized"})
+        try:
+            self.request("initialize", {"clientInfo": {"name": "codex-orchestrator", "version": __version__}})
+            self._send({"method": "initialized"})
+        except BaseException:
+            self.close()  # __exit__ does not run when __enter__ fails
+            raise
         return self
 
     def __exit__(self, *exc):
-        try:
-            self.proc.kill()
-            self.proc.wait(timeout=10)
-            self.proc.stdin.close()
-            self.proc.stdout.close()
-        except Exception:  # noqa: BLE001
-            pass
+        self.close()
         return False
+
+    def close(self) -> None:
+        for step in (self.proc.kill, lambda: self.proc.wait(timeout=10),
+                     self.proc.stdin.close, self.proc.stdout.close):
+            try:
+                step()
+            except Exception:  # noqa: BLE001 - best-effort cleanup of a helper process
+                pass
 
 
 def read_rate_limits(cmd: list[str], timeout: float = 20) -> dict:

@@ -291,6 +291,26 @@
 - 未缓存的输入 token 在 3.6 万到 4 万之间浮动，主要取决于线程这次读了哪些文件（例如它自己的记忆文件），这个差异在单次样本里分辨不出是不是插件造成的；
 - 额度百分比是整数，四次都只涨 1%，看不出差别。
 
+### 7.2 适配器选择与改写 hook（2026-12-09，本机日志统计）
+
+统计范围：本机 354 个 Codex 会话日志，只读。
+
+**选哪些命令做适配器。** 按测试命令的出现次数：Playwright 2,611 次、unittest 156 次、pytest 0 次，所以第二个适配器做了 Playwright，pytest 不做。按全部命令的输出总量排序，最大的是读文件（`Get-Content` 等，合计十几 MB），其次是 `git grep`（约 3.7 MB）和 `git diff`（约 1.6 MB）。读文件的输出是线程本来就要看的内容，靠文档索引减少重复读取，不做压缩。`git grep` 和 `git diff` 的每一行都可能有用，压缩容易丢信息，暂不做适配器。
+
+**改写 hook 能覆盖多少。** 从日志里取出 1,068 条测试命令（unittest、`playwright test`、`npm run`/`npm test`），拿 `rewrite_hook.rewrite` 回放：
+
+| 版本 | 会改写 | 放行 | 已经走包装命令 |
+|---|---|---|---|
+| 只认"整条命令就是一条测试命令" | 11 | 1,047 | 10 |
+| 保留前面的设置语句，只改最后一条 | 192 | 866 | 10 |
+| 再允许末尾跟一句 `exit $LASTEXITCODE`（当前版本） | 205 | 853 | 10 |
+
+真实的测试命令大多是复合脚本：前面几行设置输出编码和 `$env:E2E_PORT` 等环境变量，最后一行才是测试命令，所以只认单条命令几乎没用。剩下放行的主要是 `npm run lint` / `typecheck` / `build`，这些没有适配器，本来就不该改。
+
+已在本机用 PowerShell 端到端跑过改写后的脚本：环境变量被包装后的命令继承，退出码经 `exit $LASTEXITCODE` 正确传出。还没在 Desktop 里信任 hook 后实测。
+
+同时修了包装命令的一个旧问题：原始输出里的 CRLF 在 Windows 的文本模式 stdout 上会变成 CR CR LF，线程看到的失败块空行加倍。现在输出前统一换行。
+
 ## 8. 哪些在 Desktop 验证过，哪些只是候选
 
 **已在 Desktop 验证（实测或 Desktop 写出的真实日志）：**
@@ -324,9 +344,12 @@
 
 **候选方案，尚未实现：**
 
-- 用 `PreToolUse` hook 把线程自己敲的 `python -m unittest` 透明改写成包装命令（要用户信任 hook）；
-- 用 `PostModelRequest` hook 补齐失败或重试请求的统计；
-- 更多适配器（pytest、构建命令、git）；
+- 更多适配器（构建命令、git；pytest 按统计不做，见 7.2 节）；
+
+**已实现、只在本机验证（都要用户在 Codex 里信任 hook 才生效，还没在 Desktop 里用过）：**
+
+- `PreToolUse` 改写 hook（`relay/rewrite_hook.py`，7.2 节）；
+- `PostModelRequest` 用量 hook 补齐失败或重试请求：有 `.relay` 目录的项目里每个请求记一行（轻量模式也记），`orchestrator_observe` 按线程 id 和时间窗口列出各状态的请求数，代替原来的 unknown。`status` 的取值以 Codex 实际发送为准，文档没列出取值，所以除 ok/success/completed 之外都算 `not_ok`。
 - 第八项第二步：相同模型、相同档位、相同起点仓库和验收要求下的少量真实任务对照。
 
 ## 9. 参考实现

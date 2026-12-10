@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -54,7 +55,10 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
                        capture_output=True, creationflags=CREATE_NO_WINDOW)
     else:
-        proc.kill()
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # The process group already exited.
 
 
 def parse_events(lines: list[str]) -> dict:
@@ -113,7 +117,7 @@ def run(codex: list[str], cfg, workspace: str, prompt: str, deliverable: str,
         proc = subprocess.Popen(
             cmd, cwd=workspace, stdin=subprocess.PIPE, stdout=ev_fh, stderr=err_fh,
             text=True, encoding="utf-8", errors="replace", env=env,
-            creationflags=CREATE_NO_WINDOW,
+            creationflags=CREATE_NO_WINDOW, start_new_session=sys.platform != "win32",
         )
         try:
             proc.stdin.write(prompt)

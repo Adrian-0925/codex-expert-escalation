@@ -1,5 +1,5 @@
-"""Orchestrator on/off switch, plugin install and the expert model, used by the control panel
-(orchestrator_panel.pyw) and scripts/install.ps1.
+"""Orchestrator on/off switch, plugin install and the expert model, used by the
+control panel (orchestrator_panel.pyw) and the install scripts.
 
 Codex's own config file is never edited as text here: every change to it goes through the
 documented `codex app-server` requests (`config/batchWrite`, `skills/config/write`,
@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tomllib
 from pathlib import Path
 
@@ -40,6 +41,7 @@ from .config import (LEGACY_MARKETPLACES, LEGACY_PLUGIN_IDS, LEGACY_SERVER_NAME,
 
 EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"]
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$")
+INSTALL_SCRIPT = "scripts\\install.ps1" if sys.platform == "win32" else "bash scripts/install.sh"
 
 # Where set_expert writes; None = the user-level file (~/.codex/orchestrator/orchestrator.toml).
 # Tests override.
@@ -179,7 +181,7 @@ def set_enabled(on: bool, cmd: list[str] | None = None) -> dict:
     """Switch Orchestrator on or off. Takes effect when Codex Desktop next starts."""
     st = status()
     if not st["installed"]:
-        raise RuntimeError("Orchestrator is not installed; run scripts\\install.ps1 first")
+        raise RuntimeError(f"Orchestrator is not installed; run {INSTALL_SCRIPT} first")
     edits = []
     if st["mode"] in ("plugin", "both"):
         edits.append({"keyPath": f"plugins.{st['plugin_id']}.enabled", "mergeStrategy": "upsert", "value": on})
@@ -203,7 +205,7 @@ def set_auto_approve(on: bool, cmd: list[str] | None = None) -> dict:
     Note: with this on, orchestrator_escalate starts the expert (and uses plan quota) without asking."""
     st = status()
     if not st["installed"]:
-        raise RuntimeError("Orchestrator is not installed; run scripts\\install.ps1 first")
+        raise RuntimeError(f"Orchestrator is not installed; run {INSTALL_SCRIPT} first")
     mode = AUTO_APPROVE if on else "auto"
     name = _server_name()
     edits = []
@@ -281,6 +283,8 @@ def restart_codex(wait_sec: int = 180) -> str:
     own writes, so the quit is left to the user. If Desktop is not running it is simply started.
     Returns "RESTARTED", "STILL_RUNNING" (not quit within wait_sec) or "NOT_INSTALLED".
     """
+    if sys.platform != "win32":
+        raise RuntimeError("Restart Codex manually on this platform")
     import subprocess
     out = subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_RESTART.replace("__WAIT__", str(int(wait_sec)))],
@@ -448,7 +452,6 @@ def main(argv: list[str] | None = None) -> int:
     """`python -m relay.settings status | install-plugin [source] | uninstall-plugin | init-config
     | set-expert <model> <effort> | auto-approve on|off | light on|off | escalation eager|balanced
     | last-task`"""
-    import sys
     args = sys.argv[1:] if argv is None else argv
     commands = ("status", "install-plugin", "uninstall-plugin", "init-config", "set-expert", "auto-approve",
                 "light", "escalation", "last-task")

@@ -22,7 +22,7 @@ expert_timeout_sec = 1200             # the expert process is killed after this
 
 [expert]
 backend = "exec"                      # "exec" (server runs `codex exec`) or "native" (Desktop sub-agent)
-codex_command = "auto"                # "auto" = newest Desktop-bundled codex.exe, else `codex` on PATH
+codex_command = "auto"                # "auto" uses PATH or a supported Desktop bundle
 sandbox_for_patch = "workspace-write"
 sandbox_for_advice = "read-only"
 persist_sessions = false              # true keeps the expert's session in Codex history

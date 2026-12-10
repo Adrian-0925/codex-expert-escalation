@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -318,6 +319,8 @@ class UsageHookTests(RelayTestBase):
 
 
 class RewriteHookTests(RelayTestBase):
+    wrapper_prefix = 'python -X utf8 "' if sys.platform == "win32" else f"{shlex.quote(sys.executable)} -X utf8 "
+
     def run_hook(self, payload):
         raw = payload if isinstance(payload, str) else json.dumps(payload)
         r = subprocess.run([sys.executable, str(ROOT / "orchestrator_rewrite_hook.py")], input=raw,
@@ -334,7 +337,7 @@ class RewriteHookTests(RelayTestBase):
         spec = out["hookSpecificOutput"]
         self.assertEqual((spec["hookEventName"], spec["permissionDecision"]), ("PreToolUse", "allow"))
         new = spec["updatedInput"]["command"]
-        self.assertTrue(new.startswith('python -X utf8 "'))
+        self.assertTrue(new.startswith(self.wrapper_prefix))
         self.assertIn("orchestrator_run.py", new)
         self.assertTrue(new.endswith(" -- python -m unittest -v tests.test_x"))
         self.assertEqual(spec["updatedInput"]["timeout_ms"], 5000)  # other input fields kept
@@ -345,15 +348,15 @@ class RewriteHookTests(RelayTestBase):
                   "  npx playwright test --project chromium\r\n")
         new = self.run_hook(self.payload(script))["hookSpecificOutput"]["updatedInput"]["command"]
         head = script[: script.index("  npx")]
-        self.assertTrue(new.startswith(head + '  python -X utf8 "'), new)
+        self.assertTrue(new.startswith(head + "  " + self.wrapper_prefix), new)
         self.assertTrue(new.endswith(" -- npx playwright test --project chromium\r\n"), new)
         self.assertIn("$env:E2E_PORT='5183'; $env:Path = 'C:\\tools;' + $env:Path\r\n", new)
         new = self.run_hook(self.payload("$env:X=1; python -m unittest"))["hookSpecificOutput"]["updatedInput"]["command"]
-        self.assertTrue(new.startswith('$env:X=1; python -X utf8 "'), new)
+        self.assertTrue(new.startswith("$env:X=1; " + self.wrapper_prefix), new)
         # A final `exit $LASTEXITCODE` stays: the wrapper exits with the command's own code.
         new = self.run_hook(self.payload("$env:X=1\nnpx playwright test\nexit $LASTEXITCODE\n"))
         new = new["hookSpecificOutput"]["updatedInput"]["command"]
-        self.assertTrue(new.startswith('$env:X=1\npython -X utf8 "'), new)
+        self.assertTrue(new.startswith("$env:X=1\n" + self.wrapper_prefix), new)
         self.assertTrue(new.endswith(" -- npx playwright test\nexit $LASTEXITCODE\n"), new)
         self.assertIsNone(self.run_hook(self.payload("npx playwright test\nexit $code")))
 

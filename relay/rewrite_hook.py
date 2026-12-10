@@ -31,6 +31,7 @@ import sys
 from pathlib import Path
 
 from . import runs
+from .codex_cli import python_script_command
 
 WRAPPER = Path(__file__).resolve().parent.parent / "orchestrator_run.py"
 _UNSAFE = re.compile(r"[;|&<>`$(){}\[\]\r\n]")
@@ -38,6 +39,8 @@ _UNSAFE = re.compile(r"[;|&<>`$(){}\[\]\r\n]")
 
 def _tokens(command: str) -> list[str] | None:
     try:
+        if sys.platform != "win32":
+            return shlex.split(command)
         toks = shlex.split(command, posix=False)
     except ValueError:
         return None
@@ -55,6 +58,8 @@ def _statements(script: str) -> list[tuple[int, int]] | None:
     quote, depth = None, 0
     bounds = [0]
     for i, ch in enumerate(script):
+        if sys.platform != "win32" and ch == "\\" and quote != "'":
+            return None  # An escaped character can change the shell's statement boundaries.
         if quote:
             if ch == quote:
                 quote = None
@@ -111,7 +116,7 @@ def rewrite(payload: dict) -> str | None:
         return None
     lead = raw[: len(raw) - len(raw.lstrip())]
     trail = raw[len(raw.rstrip()):]
-    return f'{script[:span[0]]}{lead}python -X utf8 "{WRAPPER}" -- {cmd}{trail}{script[span[1]:]}'
+    return f"{script[:span[0]]}{lead}{python_script_command(WRAPPER)} -- {cmd}{trail}{script[span[1]:]}"
 
 
 def main() -> None:

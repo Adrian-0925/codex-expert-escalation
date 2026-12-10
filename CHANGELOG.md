@@ -8,6 +8,8 @@ Numbers quoted below are from small samples in Codex Desktop (see [docs/quota-op
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-10
+
 ### Added
 - pytest output adapter and optional command rewriting. The wrapper keeps full failure and error blocks, tracks issues by pytest node ID (subtests, including pytest 9's native `subTest` and `subtests` reporting, by node ID plus the subtest description), and folds passing lines, progress and repeated warnings. Output it cannot reconcile is passed through unchanged. Implemented with Codex (gpt-6.2-sol / high) and checked against real pytest 9.2 output.
 - `scripts/bench_exec.py` and the fixture `examples/bench-shipping`: plugin on vs off on a fresh task through `codex exec --ephemeral`, with tokens, command output and the result recorded per run. First results in docs/quota-optimisation.md 7.6.
@@ -145,6 +147,7 @@ First version of the quota-optimisation layer. Models, efforts and acceptance cr
 - `$relay` skill, `relay_expert` agent, install/uninstall scripts, demo task, offline tests with a stand-in codex.
 - MIT licence and non-affiliation notice. Passed minimal acceptance in Codex Desktop (one manually triggered escalation; see [docs/acceptance-baseline.md](docs/acceptance-baseline.md)).
 
-[Unreleased]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/Adrian-0925/codex-expert-escalation/releases/tag/v0.6.0

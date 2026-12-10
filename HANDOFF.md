@@ -106,6 +106,8 @@ Resolved: acceptance was completed after switching to a Plus account. Note that 
 5. Licence decided as MIT, commits keep the owner's development email; the checks in section 5 of [docs/release-checklist.md](docs/release-checklist.md) are run before each release.
 6. 0.5.x extras: Playwright Test adapter, optional `PreToolUse` rewrite hook and `PostModelRequest` usage hook (both need trusting in Codex), control panel switches.
 7. 0.6.0 (2026-12-10): public name Codex Expert Escalation, repository renamed to `codex-expert-escalation`, release v0.6.0 published. Same day: main README and docs in English (Chinese originals in README.zh-CN.md, HANDOFF.zh-CN.md, docs/zh-CN/), GitHub Actions running the offline tests on Windows with Python 3.11 and 3.13, CHANGELOG.md.
+8. 0.6.1 (2026-12-10): fixes from the second Desktop round (light mode for bug fixes, `--repeat`, no escalation on plain reruns, expert uses the wrapper), plus bugs found by the first CI runs (bytecode counted as a code change, "Ran 0 tests ... OK" on Python 3.11, sub-0.05 s expert runs not counted, a test helper that swallowed assertion failures). Released as v0.6.1.
+9. 0.6.2 (2026-12-10): pytest output adapter (including pytest 9's native subtest reporting), implemented with Codex (gpt-6.2-sol / high) on a branch and checked against real pytest 9.2 output; headless benchmark `scripts/bench_exec.py` with the fixture `examples/bench-shipping` (results in [docs/quota-optimisation.md](docs/quota-optimisation.md) 7.6); a cheaper-expert example in the README; `tests/test_meta.py` guarding against test helpers that override `unittest.TestCase` members. Released as v0.6.2.
 
 ### Not done yet
 
@@ -120,5 +122,5 @@ Still open:
 
 1. A savings figure: on a fresh task run headless 3 times per condition ([docs/quota-optimisation.md](docs/quota-optimisation.md) 7.6, `scripts/bench_exec.py`), the wrapper cut test output by about 82% every time, but token differences stayed within run-to-run noise (median uncached input -12%, ranges overlapping). A task with longer output and more reruns, or more runs per condition, would be needed for a token figure.
 2. The `same_failure` classification has not occurred in Desktop.
-3. More adapters (pytest, Jest/Vitest, build commands, git); local log statistics so far favoured Playwright and unittest only.
-6. Windows only: install scripts are PowerShell and codex.exe discovery assumes Windows.
+3. More adapters: Jest/Vitest and build commands (unittest, pytest and Playwright are done); local log statistics show few runs of these.
+4. Windows only: install scripts are PowerShell and codex.exe discovery assumes Windows.

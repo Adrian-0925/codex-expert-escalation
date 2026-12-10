@@ -134,6 +134,8 @@ class WorkspaceBase(unittest.TestCase):
         self.env = dict(os.environ)
         os.environ["CODEX_HOME"] = str(Path(self.tmp, "codex-home"))
         os.environ["RELAY_CONFIG"] = str(Path(self.tmp, "none.toml"))
+        # Fixtures rewrite calc.py within a second at the same size, which a cached .pyc would mask.
+        os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
     def tearDown(self):
         os.environ.clear()
@@ -141,6 +143,7 @@ class WorkspaceBase(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def write(self, name, text):
+        Path(self.ws, name).parent.mkdir(parents=True, exist_ok=True)
         Path(self.ws, name).write_text(text, encoding="utf-8")
 
     def wrap(self, *cmd, opts=()):
@@ -156,6 +159,23 @@ class WorkspaceBase(unittest.TestCase):
 
 
 class RunWrapperTests(WorkspaceBase):
+    def test_bytecode_does_not_change_the_code_version(self):
+        # Running the tests writes __pycache__ unless PYTHONDONTWRITEBYTECODE is set (it is not on CI).
+        before = runs.code_version(self.ws)["id"]
+        self.write("__pycache__/calc.cpython-311.pyc", "bytecode")
+        self.write("pkg/__pycache__/m.cpython-313.pyc", "bytecode")
+        self.write("stray.pyc", "bytecode")
+        self.assertEqual(runs.code_version(self.ws)["id"], before)
+        self.write("calc.py", "def f(x):\n    return x + 1\n")
+        self.assertNotEqual(runs.code_version(self.ws)["id"], before)
+
+    def test_rerun_with_bytecode_written_is_still_unchanged_code(self):
+        os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+        self.wrap(PY, "-m", "unittest", "-v")
+        self.assertTrue((self.ws / "__pycache__").is_dir())
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertIn("known I1 (no_code_change)", out)
+
     def test_structured_view_keeps_failure_and_raw_log(self):
         code, out = self.wrap(PY, "-m", "unittest", "-v")
         self.assertEqual(code, 1)

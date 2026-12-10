@@ -157,6 +157,8 @@ def parse(text: str, exit_code: int | None) -> dict:
                  "category": m.group("cat"), "message": m.group("msg").strip()}
                 for m in _WARNING.finditer(outside)]
     status = {"OK": "passed", "FAILED": "failed", "NO TESTS RAN": "no_tests"}[verdict]
+    if status == "passed" and total == 0:
+        status = "no_tests"  # Python 3.11 and older print "Ran 0 tests ... OK" (exit 0) instead of NO TESTS RAN
     if exit_code not in (None, 0) and status == "passed":
         status = "failed_exit_code"  # unittest said OK but the process failed: trust the exit code
     passed = total - counts["failures"] - counts["errors"] - counts["skipped"] - counts["expected_failures"] \

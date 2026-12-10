@@ -27,8 +27,14 @@ def is_git(ws: Path) -> bool:
     return code == 0 and out.strip() == "true"
 
 
+def _is_noise(p: str) -> bool:
+    """Our own records and Python bytecode, which running the tests writes when it is not gitignored."""
+    p = p.replace("\\", "/")
+    return p.startswith(".relay/") or "__pycache__/" in f"/{p}" or p.endswith((".pyc", ".pyo"))
+
+
 def changed_paths(ws: Path) -> list[str]:
-    """Tracked-but-modified and untracked files (relative paths), excluding .relay/."""
+    """Tracked-but-modified and untracked files (relative paths), excluding .relay/ and Python bytecode."""
     if not is_git(ws):
         return []
     code, out = _git(ws, "status", "--porcelain=v1", "-uall")
@@ -40,7 +46,7 @@ def changed_paths(ws: Path) -> list[str]:
         if " -> " in p:
             p = p.split(" -> ", 1)[1]
         p = p.strip().strip('"')
-        if not p.startswith(".relay/"):
+        if not _is_noise(p):
             paths.append(p)
     return paths
 

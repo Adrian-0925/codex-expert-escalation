@@ -12,13 +12,16 @@ permissions:
 
 jobs:
   unittest:
-    # The plugin targets Codex Desktop on Windows, and the tests cover its PowerShell and path handling.
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]  # oldest supported, and current
+        include:
+          - {os: windows-latest, python: "3.11"}
+          - {os: windows-latest, python: "3.13"}
+          - {os: ubuntu-latest, python: "3.13"}
+          - {os: macos-latest, python: "3.13"}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

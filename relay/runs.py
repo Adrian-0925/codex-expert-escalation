@@ -17,6 +17,7 @@ import json
 import locale
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import time
@@ -165,7 +166,7 @@ def analyse(ws: Path, meta: dict) -> dict | None:
 # --------------------------------------------------------------------------- rendering
 
 def _cmd(argv: list[str]) -> str:
-    return subprocess.list2cmdline(argv) if sys.platform == "win32" else " ".join(argv)
+    return subprocess.list2cmdline(argv) if sys.platform == "win32" else shlex.join(argv)
 
 
 def render(meta: dict, parsed: dict | None, extra: list[str] | None = None) -> str:

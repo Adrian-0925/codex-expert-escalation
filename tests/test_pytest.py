@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -473,7 +474,9 @@ class DetectTests(unittest.TestCase):
 
         for command in ("pytest -q", "python -m pytest -vv", "uv run pytest", "poetry run pytest -rA"):
             with self.subTest(command=command):
-                wrapped = f'python -X utf8 "{rewrite_hook.WRAPPER}" -- {command}'
+                prefix = (f'python -X utf8 "{rewrite_hook.WRAPPER}"' if sys.platform == "win32"
+                          else shlex.join([sys.executable, "-X", "utf8", str(rewrite_hook.WRAPPER)]))
+                wrapped = f"{prefix} -- {command}"
                 self.assertEqual(rewrite(command), wrapped)
                 self.assertEqual(rewrite(f'$env:PYTEST_ADDOPTS="-q"; {command}; exit $LASTEXITCODE'),
                                  f'$env:PYTEST_ADDOPTS="-q"; {wrapped}; exit $LASTEXITCODE')

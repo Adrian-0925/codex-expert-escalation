@@ -9,7 +9,7 @@ import traceback
 
 from . import __version__, strength
 from . import config as cfgmod
-from .tools import DELIVERABLES, REASONS, RUN_WRAPPER, TOOLS, ToolError
+from .tools import DELIVERABLES, PYTHON, REASONS, RUN_WRAPPER_COMMAND, TOOLS, ToolError
 
 PROTOCOL_VERSION = "2025-06-18"
 
@@ -125,8 +125,8 @@ SCHEMAS = {
         "description": "Read back saved command runs from the run wrapper: list recent runs, search one run's raw "
                        "log (substring or regex, with line numbers and context), or expand a line range. Each run "
                        "has its own id and timestamp; results from older runs are never reused. "
-                       f'Run tests through the wrapper in your shell: python -X utf8 "{RUN_WRAPPER}" '
-                       "[--step <plan step>] -- python -m unittest -v (or -- pytest / npm run <test script> / "
+                       f"Run tests through the wrapper in your shell: {RUN_WRAPPER_COMMAND} "
+                       f"[--step <plan step>] -- {PYTHON} -m unittest -v (or -- pytest / npm run <test script> / "
                        "npx playwright test; it shows every failure in full, keeps the "
                        "raw log and flags repeated failures; without a task it records nothing else). To check "
                        "whether a failure is flaky, add --repeat N (one call runs it N times and compares); never "

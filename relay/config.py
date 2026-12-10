@@ -70,7 +70,7 @@ DEFAULTS: dict = {
         # "native": the Desktop thread spawns the custom agent `orchestrator_expert` itself and reports
         #         the result back with orchestrator_handback.
         "backend": "exec",
-        # "auto" = newest Desktop-bundled codex.exe, then `codex` on PATH. Can be a list.
+        # "auto" finds `codex` on PATH or in a supported Desktop bundle. Can be a list.
         "codex_command": "auto",
         "sandbox_for_patch": "workspace-write",
         "sandbox_for_advice": "read-only",

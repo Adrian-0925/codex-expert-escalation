@@ -46,13 +46,15 @@ The executor continues from the handback without redoing the expert's work → o
 
 ## Requirements
 
-- Codex Desktop on Windows (config loading checked on 26.1201.5006.0 / bundled codex 0.174.0-alpha.17).
+- Codex Desktop or CLI. Windows Desktop config loading was checked on 26.1201.5006.0 / bundled codex 0.174.0-alpha.17.
 - Signed in to Codex with a ChatGPT account.
-- Python 3.11+ (standard library only), callable as `python` on PATH (the plugin uses it to start the MCP server); Git.
+- Python 3.11+ (standard library only) and Git. The Windows installer uses `python` on PATH. The macOS and Linux installer uses `python3`.
 
 ## Install (Codex plugin)
 
 Orchestrator installs as a **Codex plugin**: the repository root is itself the plugin (`.codex-plugin/plugin.json`), and also a plugin source containing just this one plugin (`.agents/plugins/marketplace.json`, named `codex-orchestrator`). The plugin brings the orchestrator MCP server and the `$orchestrator` skill. Once installed, Codex shows a **Codex Expert Escalation** switch under Settings → Plugins.
+
+### Windows
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
@@ -74,6 +76,17 @@ You can also install by hand inside Codex without the script: under Settings →
 The old direct registration (bypassing the plugin system: it only appends `[mcp_servers.orchestrator]` and copies the skill) is still available with `-Direct`.
 
 **Upgrading from the old name:** 0.2.0 and earlier were called Codex Relay (plugin `relay@codex-relay`, `$relay`, `relay_*` tools). Just run `install.ps1` again: it uninstalls the old plugin and plugin source, removes the old direct registration and the "Codex Relay" shortcuts, replaces the old `relay_expert` agent with `orchestrator_expert` (the old file is kept, renamed `.bak-<timestamp>`), and copies the old settings to the new location. The code package (`relay/`) and the per-project record folder (`.relay/`) keep their names, so old task records can still be resumed.
+
+### macOS / Linux
+
+Platform testing is limited to the offline GitHub Actions suite. Installation and use with real Codex on macOS and Linux have yet to be verified.
+
+Put `python3` (3.11+) and `codex` on PATH and start Codex once to create its config. On macOS, the installer also checks the bundled CLI if `codex` is missing from PATH. [OpenAI's macOS CLI path](https://learn.chatgpt.com/docs/reference/troubleshooting)
+
+- Install from the repository root with `bash scripts/install.sh`.
+- Uninstall from the repository root with `bash scripts/uninstall.sh`.
+
+Add `--dry-run` to preview either operation or `--with-native-agent` to install the optional native expert agent. The scripts back up `config.toml` before changing it and use `CODEX_HOME` when set (default `~/.codex`). The local plugin source records the absolute Python path for MCP startup. Rerun the installer after an update or if that Python path changes, then restart Codex. The Windows control panel and shortcuts are available through the Windows installer.
 
 ## Starting from Codex Desktop
 
@@ -217,7 +230,7 @@ No change of model, no lower reasoning effort, no weaker acceptance criteria: it
   python -m unittest discover -s D:\Orchestrator\tests
   ```
 
-  then do a minimal check following [docs/validation.md](docs/validation.md). The same offline tests run on every push via GitHub Actions (Windows, Python 3.11 and 3.13).
+  then do a minimal check following [docs/validation.md](docs/validation.md). GitHub Actions runs the offline suite on Windows (Python 3.11 and 3.13), Ubuntu and macOS (Python 3.13).
 
 ## Uninstall and restore
 

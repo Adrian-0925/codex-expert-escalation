@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shlex
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,13 @@ from pathlib import Path
 from . import __version__
 
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+
+def python_script_command(path: Path) -> str:
+    """Shell command for a Python entry point shipped with the plugin."""
+    if sys.platform == "win32":
+        return f'python -X utf8 "{path}"'
+    return shlex.join([sys.executable, "-X", "utf8", str(path)])
 
 
 def resolve_command(setting) -> list[str]:
@@ -29,7 +37,7 @@ def resolve_command(setting) -> list[str]:
         return [str(x) for x in setting]
     if isinstance(setting, str) and setting and setting != "auto":
         return [setting]
-    local = os.environ.get("LOCALAPPDATA")
+    local = os.environ.get("LOCALAPPDATA") if sys.platform == "win32" else None
     if local:
         bins = sorted(
             Path(local, "OpenAI", "Codex", "bin").glob("*/codex.exe"),
@@ -40,7 +48,12 @@ def resolve_command(setting) -> list[str]:
             return [str(bins[0])]
     found = shutil.which("codex")
     if found:
-        return [found]
+        return [found if sys.platform == "win32" else os.path.abspath(found)]
+    if sys.platform == "darwin":
+        # https://learn.chatgpt.com/docs/reference/troubleshooting
+        bundled = shutil.which("/Applications/Codex.app/Contents/Resources/codex")
+        if bundled:
+            return [bundled]
     raise FileNotFoundError("codex binary not found; set expert.codex_command in orchestrator.toml")
 
 

@@ -47,13 +47,15 @@ orchestrator_escalate ── 生成结构化交接文件（8 节 + 当前 diff +
 
 ## 环境要求
 
-- Windows 上的 Codex Desktop（已在 26.1201.5006.0 / 内置 codex 0.174.0-alpha.17 上检查过配置加载）。
+- Codex Desktop 或 CLI。Windows Desktop 已在 26.1201.5006.0 / 内置 codex 0.174.0-alpha.17 上检查过配置加载。
 - 已用 ChatGPT 账号登录 Codex。
-- Python 3.11+（只用标准库），并且在 PATH 里能以 `python` 调用（插件用它启动 MCP 服务）；Git。
+- Python 3.11+（只用标准库）和 Git。Windows 安装脚本从 PATH 调用 `python`，macOS 和 Linux 安装脚本调用 `python3`。
 
 ## 安装（Codex 插件）
 
 Orchestrator 以 **Codex 插件**的形式安装：仓库根目录本身就是插件（`.codex-plugin/plugin.json`），同时也是只含这一个插件的插件源（`.agents/plugins/marketplace.json`，名为 `codex-orchestrator`）。插件会带上 orchestrator MCP 服务和 `$orchestrator` skill，安装后在 Codex「设置 → Plugins」里有一个 **Codex Expert Escalation** 开关。
+
+### Windows
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
@@ -75,6 +77,17 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 旧的直接注册方式（不经过插件系统，只追加 `[mcp_servers.orchestrator]` 并复制 skill）还保留，加 `-Direct` 使用。
 
 **从旧名字升级：** 0.2.0 及以前叫 Codex Relay（插件 `relay@codex-relay`、`$relay`、`relay_*` 工具）。直接重新运行 `install.ps1` 即可：它会卸载旧插件和旧插件源、删掉旧的直接注册和「Codex Relay」快捷方式，把旧的 `relay_expert` agent 换成 `orchestrator_expert`（旧文件改名为 `.bak-<时间>` 保留），并把旧设置复制到新位置。代码包名（`relay/`）和项目里的记录目录（`.relay/`）没有改名，旧任务记录照常可以续做。
+
+### macOS / Linux
+
+这两个平台仅纳入 GitHub Actions 离线测试，尚未用真实 Codex 验证安装和运行。
+
+将 `python3`（3.11+）和 `codex` 加入 PATH，并先启动一次 Codex 生成配置。macOS 在 PATH 找不到 `codex` 时，也会检查内置 CLI。 [OpenAI 文档中的 macOS CLI 路径](https://learn.chatgpt.com/docs/reference/troubleshooting)
+
+- 安装时在仓库根目录运行 `bash scripts/install.sh`。
+- 卸载时在仓库根目录运行 `bash scripts/uninstall.sh`。
+
+两个脚本都支持 `--dry-run` 预览，安装时可加 `--with-native-agent` 装上可选的原生专家 agent。脚本使用 `CODEX_HOME` 指定的目录（默认 `~/.codex`），修改前会先备份 `config.toml`。本地插件源记录 Python 的绝对路径以启动 MCP 服务。更新仓库或 Python 路径变动后，重新运行安装脚本，再重启 Codex。控制面板和快捷方式由 Windows 安装脚本提供。
 
 ## 从 Codex Desktop 发起
 
@@ -220,7 +233,7 @@ expert_timeout_sec = 600              # 专家最多跑 10 分钟
   python -m unittest discover -s D:\Orchestrator\tests
   ```
 
-  再按 [docs/zh-CN/validation.md](docs/zh-CN/validation.md) 做一次最小验证。每次推送时 GitHub Actions 也会跑同一套离线测试（Windows，Python 3.11 和 3.13）。
+  再按 [docs/zh-CN/validation.md](docs/zh-CN/validation.md) 做一次最小验证。GitHub Actions 会在 Windows（Python 3.11 和 3.13）、Ubuntu 和 macOS（Python 3.13）上运行离线测试。
 
 ## 卸载与恢复
 

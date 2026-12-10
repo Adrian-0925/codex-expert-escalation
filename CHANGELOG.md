@@ -8,6 +8,9 @@ Numbers quoted below are from small samples in Codex Desktop (see [docs/quota-op
 
 ## [Unreleased]
 
+### Added
+- pytest output adapter and optional command rewriting. The wrapper keeps full failure and error blocks, tracks issues by pytest node ID (subtests, including pytest 9's native `subTest` and `subtests` reporting, by node ID plus the subtest description), and folds passing lines, progress and repeated warnings. Output it cannot reconcile is passed through unchanged. Implemented with Codex (gpt-6.2-sol / high) and checked against real pytest 9.2 output.
+
 ## [0.6.1] - 2026-12-10
 
 ### Added

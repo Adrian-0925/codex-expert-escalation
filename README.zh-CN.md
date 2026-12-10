@@ -183,7 +183,7 @@ python -m relay.settings auto-approve on
 - **项目文档索引**：`orchestrator_index`。给项目 Markdown 文档建"标题 → 行号"索引，按文件哈希自动失效重建，线程只读需要的几行。
 - **切换成本**：`scripts/routing_cost.py` 统计会话日志。实测中途换模型或推理强度后，下一次请求的缓存命中中位数只有约 10%（不换时约 99.5%），所以线程开始时就选定模型和强度，难点交给专家，主线程不换。
 - **轻量模式**（默认开）：日常修改和修 bug（哪怕一开始还不知道原因）不开任务账本，只用包装命令跑测试，省掉开始和结束两次调用；新写的代码落在难点领域（解析、文本与 Unicode、日期时区等）、改动到三个文件以上、同一个修复连续两次失败，或用户点名要专家时，才转到完整流程。`orchestrator.toml` 里 `[workflow] light_small_tasks = false` 可关掉。
-- 适配器：Python `unittest`，以及 Playwright Test（`playwright test`，或运行它的 `npm`/`pnpm`/`yarn` 脚本）。按本机 Codex 日志统计选的（Playwright 输出 2,611 次、unittest 156 次、pytest 0 次）；其他命令原样透传。
+- 适配器：Python `unittest`、pytest（`pytest` 或 `python -m pytest`）和 Playwright Test（`playwright test` 或运行它的 `npm`/`pnpm`/`yarn` 脚本）。其他命令原样透传。
 - **自动改用包装命令的 hook**（可选，默认不装）：`python scripts\hooks_tool.py add rewrite`，然后在 Codex 里信任它。线程自己敲的测试命令会被改成走包装命令：脚本前面设置环境变量、输出编码等语句原样保留，只改最后一条测试命令（后面跟一句 `exit $LASTEXITCODE` 也可以）。复合写法（管道、`&&`、重定向、here-string 等）原样放行，hook 出错也放行。注意：Codex 要求改写命令时同时给出 `permissionDecision: "allow"`，所以被改写的测试命令可能不再弹审批（沙箱照常生效）。`python scripts\hooks_tool.py remove rewrite` 移除。
 
 ## 已知限制

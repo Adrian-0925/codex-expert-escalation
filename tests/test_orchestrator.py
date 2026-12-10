@@ -365,7 +365,7 @@ class RewriteHookTests(RelayTestBase):
         self.assertIsNone(self.run_hook(self.payload("npm run build")))
 
     def test_left_alone(self):
-        for cmd in ("git status", "python script.py", "python -m pytest",
+        for cmd in ("git status", "python script.py", "python -m pip",
                     "python -m unittest; rm -rf x", "python -m unittest | Select-Object -Last 5",
                     "python -m unittest 2>&1", "cd tests && python -m unittest",
                     "python -m unittest\nwhoami", "$env:X = 'a;b\n'python -m unittest",

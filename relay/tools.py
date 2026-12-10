@@ -37,8 +37,8 @@ RUN_WRAPPER = cfgmod.REPO_ROOT / "orchestrator_run.py"
 def run_wrapper_hint() -> str:
     """How the thread runs tests through the wrapper. Fixed text per install, so it stays cache-stable."""
     return (f'Run tests with: python -X utf8 "{RUN_WRAPPER}" --step <plan step> -- python -m unittest -v '
-            "(or -- npm run <test script> / npx playwright test; add --reproduce for a run that only reproduces a "
-            "known failure, --repeat N to check for a flaky failure, --strategy \"...\" when retrying). "
+            "(or -- pytest / npm run <test script> / npx playwright test; add --reproduce to reproduce a known failure, "
+            "--repeat N to check for a flaky failure, --strategy \"...\" when retrying). "
             "It records the verification itself; do not record that run again.")
 
 

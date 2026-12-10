@@ -125,7 +125,7 @@ token 不等于订阅额度；没有计算任何节省比例。
 
 仍待解决：
 
-1. 量化节省幅度。用一个新任务做无界面对照，每种条件各跑 3 次（[docs/quota-optimisation.md](docs/zh-CN/quota-optimisation.md) 第 7.6 节，`scripts/bench_exec.py`）。包装命令每次都减少约 82% 的测试输出，但 token 差异仍在运行间波动范围内（未缓存输入中位数 -12%，范围重叠）。要量化 token 节省幅度，需要测试输出更长、重跑更多的任务，或增加每种条件的运行次数。
+1. 量化节省幅度：已在两种输出规模上做无界面对照，每种条件各 3 次（[docs/quota-optimisation.md](docs/zh-CN/quota-optimisation.md) 第 7.6、7.7 节）。包装命令把测试输出减少了 82%（42 KB）和 94%（161 KB），但都没能证明省了 token：Codex 似乎会在模型看到之前截短很长的命令输出，所以关插件时模型也没有为完整输出付费。只有在别的任务类型（失败信息埋在输出中间、多次重跑）可能出现差别时才值得再测。
 2. Desktop 中还未出现过 `same_failure` 判定。
 3. 更多适配器：Jest/Vitest 和构建命令（unittest、pytest 和 Playwright 已完成）。本机日志显示这些命令运行次数很少。
 4. 目前仅支持 Windows。安装脚本用 PowerShell，codex.exe 的查找逻辑也假定运行在 Windows 上。

@@ -1,7 +1,7 @@
 """Optional Codex `PreToolUse` hook: run the thread's own test commands through the run wrapper.
 
-When a thread types a plain test command (`python -m unittest ...`, `pytest ...`, `playwright test ...`, or an
-npm/pnpm/yarn script that runs Playwright) instead of the wrapper, this hook rewrites it to
+When a thread types a plain test command (`python -m unittest`, `pytest`, `playwright test`, `jest` /
+`vitest run`, or a supported npm/pnpm/yarn test script), this hook rewrites it to
 
     python -X utf8 "<plugin>/orchestrator_run.py" -- <the same command>
 

@@ -40,7 +40,8 @@ PYTHON = "python" if sys.platform == "win32" else "python3"
 def run_wrapper_hint() -> str:
     """How the thread runs tests through the wrapper. Fixed text per install, so it stays cache-stable."""
     return (f"Run tests with: {RUN_WRAPPER_COMMAND} --step <plan step> -- {PYTHON} -m unittest -v "
-            "(or -- pytest / npm run <test script> / npx playwright test; add --reproduce to reproduce a known failure, "
+            "(or -- pytest / npm run <test script> / npx playwright test / jest / vitest run; "
+            "add --reproduce to reproduce a known failure, "
             "--repeat N to check for a flaky failure, --strategy \"...\" when retrying). "
             "It records the verification itself; do not record that run again.")
 

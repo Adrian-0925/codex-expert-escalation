@@ -127,7 +127,7 @@ SCHEMAS = {
                        "has its own id and timestamp; results from older runs are never reused. "
                        f"Run tests through the wrapper in your shell: {RUN_WRAPPER_COMMAND} "
                        f"[--step <plan step>] -- {PYTHON} -m unittest -v (or -- pytest / npm run <test script> / "
-                       "npx playwright test; it shows every failure in full, keeps the "
+                       "npx playwright test / jest / vitest run; it shows every failure in full, keeps the "
                        "raw log and flags repeated failures; without a task it records nothing else). To check "
                        "whether a failure is flaky, add --repeat N (one call runs it N times and compares); never "
                        "loop raw test commands. Light mode (no task, just this wrapper) is the default for routine "

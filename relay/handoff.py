@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import config as cfgmod
 from . import workspace as wsmod
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
@@ -45,7 +46,7 @@ def render(state: dict, esc: dict, cfg) -> str:
     max_diff = int(cfg.context.get("max_diff_chars", 20000))
     max_ev = int(cfg.context.get("max_evidence_chars", 4000))
     protocol = (TEMPLATES / "expert_protocol.md").read_text(encoding="utf-8").format(
-        escalation_id=esc["id"], deliverable=esc["deliverable"])
+        escalation_id=esc["id"], deliverable=esc["deliverable"], wrapper=cfgmod.REPO_ROOT / "orchestrator_run.py")
     step = esc.get("step") or "-"
     sections = [
         f"# Handoff {esc['id']} for task {state['task_id']}\n",

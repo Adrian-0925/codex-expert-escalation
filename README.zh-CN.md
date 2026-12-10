@@ -178,11 +178,11 @@ python -m relay.settings auto-approve on
 
 - **观察**：`orchestrator_observe`，以及 `orchestrator_finish` 报告里的"Observation"一节。只读解析线程的会话日志，字节、估算 token、实际 token、账户额度百分比分开列，拿不到的写 unknown。会单独列出升级期间执行线程自己的请求和轮询。
 - **跑测试的包装命令**：`orchestrator_start` 返回 `run_wrapper`，例如 `python -X utf8 <插件目录>\orchestrator_run.py --step <步骤> -- python -m unittest -v`。命令完整执行，原始日志存到 `.relay/runs/<run_id>/`；每个失败和错误完整显示，其余输出原样显示，只省掉通过的测试行和进度点。认不出的格式、解析失败、日志存不下时原样透传。用 `orchestrator_runs` 搜索或展开原始日志。
-- **失败记录**：同一个失败测试始终是同一个编号。区分"代码没改就重跑""改了代码但失败一样""换了策略""有新证据"，没有新证据的重复达到阈值就建议诊断、换策略或升级。不会自动标记成功。审查发现用 `orchestrator_issue`，重复报告返回原编号。
+- **失败记录**：同一个失败测试始终是同一个编号。区分"代码没改就重跑""改了代码但失败一样""换了策略""有新证据"，同一个修复连续两次失败得一模一样，就标为卡住，建议诊断、换策略或升级。只是重跑没改过的代码，只能说明失败能稳定复现：这时只建议自己诊断，不建议升级，这种重跑也不算验证失败。`--repeat N` 一次连跑 N 遍，指出哪些失败每次都有、哪些是偶发。不会自动标记成功。审查发现用 `orchestrator_issue`，重复报告返回原编号。
 - **配置与上下文审计**：`orchestrator_audit`（或 `python -m relay.audit <项目目录>`）。只读检查：速度档位、指令文件大小和是否超限、实际注入的内容、技能描述总量、重复、可能冲突的规则、过时引用、本插件注入内容是否变了。
 - **项目文档索引**：`orchestrator_index`。给项目 Markdown 文档建"标题 → 行号"索引，按文件哈希自动失效重建，线程只读需要的几行。
 - **切换成本**：`scripts/routing_cost.py` 统计会话日志。实测中途换模型或推理强度后，下一次请求的缓存命中中位数只有约 10%（不换时约 99.5%），所以线程开始时就选定模型和强度，难点交给专家，主线程不换。
-- **轻量模式**（默认开）：一两个文件、没有难点的小改动不开任务账本，只用包装命令跑测试，省掉开始和结束两次调用；出现难点、失败反复或改动变大时转到完整流程。`orchestrator.toml` 里 `[workflow] light_small_tasks = false` 可关掉。
+- **轻量模式**（默认开）：日常修改和修 bug（哪怕一开始还不知道原因）不开任务账本，只用包装命令跑测试，省掉开始和结束两次调用；新写的代码落在难点领域（解析、文本与 Unicode、日期时区等）、改动到三个文件以上、同一个修复连续两次失败，或用户点名要专家时，才转到完整流程。`orchestrator.toml` 里 `[workflow] light_small_tasks = false` 可关掉。
 - 适配器：Python `unittest`，以及 Playwright Test（`playwright test`，或运行它的 `npm`/`pnpm`/`yarn` 脚本）。按本机 Codex 日志统计选的（Playwright 输出 2,611 次、unittest 156 次、pytest 0 次）；其他命令原样透传。
 - **自动改用包装命令的 hook**（可选，默认不装）：`python scripts\hooks_tool.py add rewrite`，然后在 Codex 里信任它。线程自己敲的测试命令会被改成走包装命令：脚本前面设置环境变量、输出编码等语句原样保留，只改最后一条测试命令（后面跟一句 `exit $LASTEXITCODE` 也可以）。复合写法（管道、`&&`、重定向、here-string 等）原样放行，hook 出错也放行。注意：Codex 要求改写命令时同时给出 `permissionDecision: "allow"`，所以被改写的测试命令可能不再弹审批（沙箱照常生效）。`python scripts\hooks_tool.py remove rewrite` 移除。
 

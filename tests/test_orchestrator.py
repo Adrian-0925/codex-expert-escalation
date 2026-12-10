@@ -110,6 +110,8 @@ class EagerModeTests(RelayTestBase):
         handoff = Path(out["handoff_path"]).read_text(encoding="utf-8")
         self.assertIn("do the hard core only", handoff)
         self.assertIn("not exhaustive searches", handoff)
+        self.assertIn('orchestrator_run.py" -- <test command>', handoff)  # tests through the wrapper
+        self.assertIn("Do not add\n   `--step`", handoff)
         self.assertIn("I will write the loop and the tests.", handoff)
 
     def test_first_failure_advises_escalation_except_obvious_slips(self):
@@ -869,6 +871,7 @@ class PluginLayoutTests(unittest.TestCase):
             self.assertIn(needle, visible)
         expert = (ROOT / "agents" / "orchestrator_expert.toml").read_text(encoding="utf-8")
         self.assertIn("does not apply to you", expert)
+        self.assertIn("run wrapper the handoff names", expert)
 
     def test_expert_disables_the_plugin(self):
         from relay import config, expert

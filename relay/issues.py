@@ -9,8 +9,11 @@ code version it ran against. From that the module tells apart:
   no_code_change    the same failure again on the same code version (a plain rerun)
   same_failure      the code changed but the failure is identical, and no new strategy was given
 
-`no_code_change` and `same_failure` add to the issue's stale streak. At the threshold the advice
-is to diagnose, change strategy or escalate. Nothing here ever marks an issue as solved on its
+Only `same_failure` (a fix was tried and failed the same way) adds to the issue's stale streak; at
+the threshold the issue is `stuck` and the advice is to diagnose, change strategy or escalate.
+`no_code_change` adds to a separate rerun streak: rerunning unchanged code proves the failure is
+reproducible (not flaky) but is no failed fix, so at the threshold the advice is only to stop
+rerunning and diagnose it, never to escalate. Nothing here ever marks an issue as solved on its
 own: a test issue becomes `passing` only when a later run shows that test passing, and a review
 issue becomes `fixed` only when the thread reports it with evidence.
 """
@@ -77,7 +80,7 @@ def observe_run(ws: Path, meta: dict, parsed: dict, strategy: str | None = None,
     """Update issues from one parsed test run. Returns a summary for the run's output."""
     data = load(ws)
     cv = meta["code_version"]["id"]
-    out = {"new": [], "known": [], "stale": [], "passing": [], "advice": []}
+    out = {"new": [], "known": [], "stale": [], "reproducible": [], "passing": [], "advice": [], "verdicts": {}}
     failing_keys = set()
     for b in parsed["failures_detail"]:
         # Playwright headers carry file:line:col, which moves when code is edited; use the stable id.
@@ -106,11 +109,16 @@ def observe_run(ws: Path, meta: dict, parsed: dict, strategy: str | None = None,
                 obs["verdict"] = "same_failure_new_strategy"
             else:
                 obs["verdict"] = "same_failure"
-            if obs["verdict"] in ("no_code_change", "same_failure"):
+            if obs["verdict"] == "same_failure":
                 iss["stale_streak"] += 1
-            elif obs["verdict"] != "regressed":
+            elif obs["verdict"] not in ("regressed", "no_code_change"):
                 iss["stale_streak"] = 0
+            if obs["verdict"] == "no_code_change":
+                iss["rerun_streak"] = iss.get("rerun_streak", 0) + 1
+            else:
+                iss["rerun_streak"] = 0
             out["known"].append(f"{iss['id']} ({obs['verdict']})")
+        out["verdicts"][iss["id"]] = obs["verdict"]
         iss.pop("unconfirmed_noted", None)  # failing again: a later quiet run may note it again
         if strategy:
             iss["attempts"].append({"run_id": meta["run_id"], "code_version": cv, "strategy": strategy})
@@ -119,8 +127,11 @@ def observe_run(ws: Path, meta: dict, parsed: dict, strategy: str | None = None,
         if iss["stale_streak"] >= threshold:
             iss["status"] = "stuck"
             out["stale"].append(iss["id"])
-        elif iss["status"] not in ("regressed",):
-            iss["status"] = "open"
+        else:
+            if iss.get("rerun_streak", 0) >= threshold:
+                out["reproducible"].append(iss["id"])
+            if iss["status"] not in ("regressed",):
+                iss["status"] = "open"
     # Tests seen passing in this run close nothing; they move the issue to "passing" with evidence.
     passed = set(parsed.get("passed_test_ids") or [])
     for iss in data["issues"].values():
@@ -136,6 +147,12 @@ def observe_run(ws: Path, meta: dict, parsed: dict, strategy: str | None = None,
             f"{', '.join(out['stale'])}: the same failure has come back {threshold}+ times without new evidence "
             "or a change of strategy. Do not rerun or retry the same fix. Diagnose first (smaller reproduction, "
             "print the actual values), change the approach, or escalate with reason repeated_failure.")
+    if out["reproducible"]:
+        out["advice"].append(
+            f"{', '.join(out['reproducible'])}: failed the same way on every run of unchanged code, so it is "
+            "reproducible, not flaky. Rerunning will not change it: stop rerunning, read the traceback and the "
+            "code, and fix the cause yourself. This is not a reason to escalate; only a fix that then fails the "
+            "same way is.")
     # Only issues that failed in the previous run of this same command are worth a note, and each
     # only once: older issues from other commands would just repeat the same line on every run.
     unconfirmed = [i["id"] for i in data["issues"].values()

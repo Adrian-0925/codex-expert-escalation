@@ -74,13 +74,15 @@ CLI results were not taken as Desktop results: every row above comes from logs D
 
   | Classification | Meaning | Counts as a "pointless repeat"? |
   |---|---|---|
-  | `no_code_change` | Code unchanged, just rerun | Yes |
+  | `no_code_change` | Code unchanged, just rerun | No (since 0.6.1 it counts towards "reproducible", see below) |
   | `same_failure` | Code changed, identical failure, no new strategy given | Yes |
   | `same_failure_new_strategy` | Same failure, but a new strategy | No |
   | `new_evidence` | The failure itself changed | No, and resets the streak |
   | `regressed` | Passed before, failing again | No |
 
   When pointless repeats reach the threshold (reusing `max_failed_verifications_per_step`, default 2), the issue is marked `stuck` and diagnosing, changing strategy or escalating is suggested.
+
+  Since 0.6.1 plain reruns of unchanged code are counted separately: at the same threshold the advice is that the failure is reproducible, not flaky, and should be diagnosed, explicitly not escalated, and the issue stays `open`. Inside a task such a rerun is recorded as a note, not a failed verification. Before 0.6.1 reruns counted as pointless repeats, which marked an issue `stuck` (and led to an escalation) before any fix had been tried; see 7.4.
 - Nothing is marked as succeeded automatically:
   - an issue for a failing test only becomes `passing` when a later run shows that test passing (which needs `-v` to show test names); a run without `-v` only says "not confirmed";
   - marking a review issue `fixed` requires evidence;
@@ -357,6 +359,80 @@ Conclusions:
 - In C2 the thread judged it had to change three files and used the full flow, hence 3 extra plugin calls and about 2.3 KB of returns.
 - The plugin's value lies in two places: tasks with long or repeatedly run test output (7.1: 17.6 KB → 1.9 KB), and correctness when the hard part goes to the expert (parse_duration above: 19/19 vs 18/19).
 
+### 7.4 Second round of Desktop tests (2026-12-10, 0.6.0 as installed, gpt-6.2-sol / medium, "Approve for me")
+
+Driven through the Codex Desktop window; numbers from `scripts/compare_threads.py`, the ledger and `.relay/issues.json`. Quota went from 45% to 83% of the 5-hour window over the whole round.
+
+**Caveat for every comparison below:** Codex's own memory (`~/.codex/memories/MEMORY.md`) already holds summaries of earlier runs of this exact `clip` task in `D:\orchestrator-test`, and threads read it at the start. Both plugin-on and plugin-off threads had it, so the comparison is still like for like, but the threads are not solving the bug cold.
+
+**Plugin on / off, more samples on the `8e9aa5f` baseline (the same task as 7 and 7.1).**
+
+| | On #1 | On #2 | Off #1 | Off #2 | Off + both hooks |
+|---|---|---|---|---|---|
+| Flow chosen | Full (task opened) | Full (task opened) | — | — | — |
+| Model requests | 11 | 8 | 8 | 6 | 7 |
+| Input tokens (cached) | 493,752 (448,896) | 313,364 (274,688) | 292,796 (249,472) | 216,929 (183,040) | 249,436 (213,888) |
+| Uncached input | 44,856 | 38,676 | 43,324 | 33,889 | 35,548 |
+| Output tokens | 1,885 | 1,728 | 1,287 | 1,299 | 1,460 |
+| Turn time | 91 s | 75 s | 59 s | 53 s | 60 s |
+| Total tool output | 50,579 bytes | 37,849 bytes | 40,974 bytes | 35,203 bytes | 35,985 bytes |
+| Test output (runs) | 3,534 (3) | 2,120 (2) | 16,359 (2) | 16,359 (2) | 1,915 (2) |
+| Plugin tool returns (calls) | 2,119 (2) | 2,118 (2) | — | — | — |
+| 5-hour quota | +2% | +1% | +2% | +1% | +1% |
+| Result | All pass | All pass | All pass | All pass | All pass |
+
+- With the plugin on, the wrapper again cut test output from about 16 KB to 2–3.5 KB.
+- **But light mode was not used in either plugin-on run.** Both threads opened a task (`orchestrator_start` + `orchestrator_finish`) for a two-file bug fix that light mode is meant to cover; in 0.5.4 (A'' in 7.1) the same task used light mode with 7 requests. With the full flow, plugin-on runs took 8–11 requests against 6–8 with it off. This is likely a side effect of 0.6.0 putting the "never small" list into the always-visible instructions; not yet fixed.
+- **Plugin off with only the two hooks** (section 7.2) was the cheapest combination measured: 7 requests, test output 1.9 KB, with no plugin calls. The thread typed a plain `python -m unittest discover -v`; the rewrite hook ran it through the wrapper.
+- Single samples per cell and whole-percentage quota: no savings percentage can be given.
+
+**Repeated failure (`stuck`), `bench-stuck` baseline** (`char_count` wrongly drops tabs; 1 of 185 tests fails). The request asked to check whether the failure is flaky by running the full suite three times before changing anything.
+
+- First run: the thread ran the three repeats as one PowerShell loop of plain `python -B -m unittest discover -v` before opening a task, so they bypassed the wrapper (a loop is a compound command, which the rewrite hook also leaves alone). The raw output was truncated, so it ran the loop again: 6 full runs, 49 KB of test output, 11 requests, +2% quota. No issue record was made.
+- Second run, with the request naming the wrapper: three separate wrapped runs. Issue I7 went `first_seen` → `no_code_change` → `no_code_change` and was marked **`stuck`**; the wrapper told the thread to stop rerunning and diagnose. The thread then escalated (`repeated_failure`), the expert diagnosed it in 111 s (input 79,646, cached 53,504; output 3,675) without editing files, the thread made the one-line fix, and I7 became `passing` on run evidence. 15 requests, 3 waits, 203 s, quota +8% — almost all of it the expert, for a one-line bug.
+- So the `stuck` path works end to end in Desktop, but (a) a "check if it is flaky" request naturally bypasses the wrapper, and (b) eager mode escalates a `stuck` failure even when it is simple.
+
+**Both optional hooks, trusted in Desktop.** Installed with `hooks_tool.py add all`, trusted individually under Settings → Hooks (other hooks left as they were), then removed afterwards; `hooks.json` was restored byte for byte.
+
+- Rewrite hook (`PreToolUse`, matcher `Bash`): works in Desktop. Both of the thread's plain test commands ran as `python -X utf8 "D:\Orchestrator\orchestrator_run.py" -- python -m unittest discover -v` (outputs 1,411 and 504 bytes).
+- Usage hook (`PostModelRequest`): wrote 8 lines for a thread whose session log has 7 requests: 7 `completed` and 1 `cancelled`, which the session log does not show. Of the fields the hook keeps, Codex sent `session_id` (the thread id), `turn_id`, `model`, `status`, `hook_event_name`, and `token_usage` with `input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens` and `total_tokens`; `agent_id` and `agent_type` were not present for a main-thread request. Status values seen: `completed`, `cancelled`.
+
+**Native backend** (temporary `.relay/relay.toml` with `[expert] backend = "native"`; task `roman_to_int` with the rules for invalid numerals explicitly handed to the expert as a decision).
+
+- Ledger: `escalation_approved_native` → the thread spawned the `orchestrator_expert` sub-agent → `orchestrator_handback` → `escalation_finished` (solved) → `task_finished`. 188 tests pass.
+- The sub-agent's own session log shows it ran as **gpt-6.2-astra / max**, with `parent_thread_id` pointing at the main thread: the custom agent's model setting is honoured.
+- Usage: as designed, the ledger has no expert usage for native (`usage: null`), but the sub-agent's session log does: 3 requests, input 89,451 (cached 56,448), output 1,261, 48 s. Main thread 13 requests, 167 s; quota +8% for the whole run.
+- The sub-agent ran the full test suite directly rather than through the wrapper (15 KB of test output): the native agent's instructions do not mention the wrapper.
+
+**Automatic escalation without asking** (`add_business_days(start, n, holidays=())` with weekends, holidays, negative n, n = 0 on a non-working day, and date/datetime with time and time zone kept; the request does not mention the expert).
+
+- The thread first said it would use light mode, then switched to the full flow because the task involves dates and time zones, and escalated by itself 15 s after starting (`hard_subproblem`, deliverable `decision`).
+- The handoff asked only one narrow question: how to apply the computed date to the original datetime across DST changes while keeping local time, `tzinfo` and `fold`; it said weekend/holiday counting was not the expert's job, and that the thread would write validation, the loop, assembly and tests.
+- Expert: 219 s, input 93,278 (cached 63,616), output 7,894 (reasoning 6,807). Main thread: 13 requests, 4 waits, 336 s. Quota 71% → 83% (+12%).
+- Result: 193 tests pass; 12 independent spot checks (weekends both ways, n = 0 on Saturday, a holiday, Europe/London across the March DST change, a fixed-offset zone, three bad argument types) all correct.
+- With parse_duration in 7.3, this is the second Desktop run in which the thread escalated a hard part on its own and handed over only its core. A second task of this kind was not run, to keep quota for the rest of the 5-hour window.
+
+### 7.5 Retest of 0.6.1 in Desktop (2026-12-10, plugin reinstalled with `install.ps1 -WithNativeAgent`, Codex restarted)
+
+Same baselines and the same request wording as in 7.4, plugin on.
+
+| | 0.6.1 clip #1 | 0.6.1 clip #2 | 0.6.0 clip (7.4, on #1 / #2) | 0.6.1 flaky check | 0.6.0 flaky check (7.4, first run) |
+|---|---|---|---|---|---|
+| Flow | Light (no task) | Light (no task) | Full (task opened) | Light (no task) | Task opened after raw loops |
+| Plugin tool calls | 0 | 0 | 2 / 2 | 0 | 3 |
+| Model requests | 7 | 7 | 11 / 8 | 7 | 11 |
+| Input tokens (cached) | 233,573 (211,840) | 235,954 (204,160) | 493,752 / 313,364 | 209,790 (184,960) | 424,208 (388,480) |
+| Output tokens | 1,205 | 1,343 | 1,885 / 1,728 | 1,046 | 1,668 |
+| Turn time | 56 s | 57 s | 91 s / 75 s | 53 s | 85 s |
+| Test output | 1,916 bytes | 1,916 bytes | 3,534 / 2,120 bytes | 2,222 bytes | 49,073 bytes |
+| Expert | — | — | — | None | None (the wrapper-run retry in 7.4 escalated, +8%) |
+| 5-hour quota | +1% | +1% | +2% / +1% | +1% | +2% |
+
+- **Light mode for bug fixes:** both clip runs stayed in light mode, with 7 requests, the same as plugin off in 7.4 (6–8), and a ninth of plugin-off test output (1.9 KB vs 16.4 KB).
+- **Flaky check:** with the same natural wording as 7.4 ("don't change code, run the full suite three times with the same command"), the thread ran `orchestrator_run.py --repeat 3 -- python -m unittest discover -v` by itself, then fixed the bug and ran the wrapper once more. No raw loop, no task, no expert.
+- **No escalation for a simple reproducible bug:** see the flaky check above; the one-line fix was made by the thread.
+- **Native expert and the wrapper:** the handoff now names the wrapper (with the installed 0.6.1 cache path). In a `decision` run the native expert (gpt-6.2-astra / max) read the handoff and answered without running anything: 2 requests, input 56,568 (cached 34,304), output 1,512, 54 s, and no test output, against 15 KB of raw test output in 7.4. A `patch` run, where the expert must run tests, was started to see the wrapper in use, but the 5-hour quota ran out after the expert's edit and before its verification; that task was closed as `abandoned` and the test repo reset. The same `patch` run was then repeated on a Pro account (same plugin and settings): the native expert (gpt-6.2-astra / max, `parent_thread_id` = the main thread) wrote `roman_to_int` and ran `python -X utf8 "<plugin>\orchestrator_run.py" -- python -B -m unittest discover -v`, without `--step` as instructed. That run's raw log is 15,269 bytes; the expert was shown 480 bytes (185 tests passed), against the 15 KB it read when running the suite directly in 7.4. The run was not recorded in the executor's task (its meta has no step; the task's only verification is the thread's own). Expert: 5 requests, input 161,629 (cached 126,592), output 2,874, 82 s. Main thread: 12 requests, 195 s; 188 tests pass. So all four 0.6.1 changes are confirmed in Desktop.
+
 ## 8. What is verified in Desktop, and what is only a candidate
 
 **Verified in Desktop (tested, or real logs written by Desktop):**
@@ -383,21 +459,29 @@ Conclusions:
   - Found this time: the first run only reproduced a known failure but was recorded as a failed verification, and eager mode immediately suggested escalating (the thread judged it an obvious problem and did not escalate). `--reproduce` was added: a reproduction run is recorded only as a note, the issues are still tracked, and it does not count as a failed verification.
 
 - 2026-12-10: light mode switches to the full flow and calls the expert for a "parsing" request; while the expert runs the main thread waits once a minute (no more once-a-second polling); the Playwright adapter and the renamed plugin (shown in settings as Codex Expert Escalation) loaded after reinstalling the plugin. See 7.3.
-- 4 like-for-like comparisons in total (sections 7, 7.1, 7.3).
+- 4 like-for-like comparisons in sections 7, 7.1 and 7.3, plus 5 more runs in 7.4.
+- 2026-12-10, second round (7.4): the repeated-failure path (`no_code_change` → `stuck` → escalation → `passing`); both optional hooks once trusted (the rewrite hook wraps plain test commands; the usage hook records a cancelled request the session log lacks, with its actual fields); the native backend (sub-agent runs as gpt-6.2-astra / max); a second automatic escalation of only the hard core (dates and time zones).
+
+**Found in Desktop (7.4), changed in 0.6.1, all four confirmed in Desktop (7.5):**
+
+- On 0.6.0, light mode was not used for a two-file bug fix in 2 of 2 runs (the full flow costs about 3 extra requests). 0.6.1 rewrites the MCP instructions, the `orchestrator_runs` description and the skill so light mode is the default for routine edits and bug fixes, even before the cause is known; a task is opened only for new code in a hard area, 3+ files, a fix that fails the same way twice, or the user asking for the expert. The visible first 250 characters of the instructions now say "Light first, bug fixes too" and point to `orchestrator_runs` for the cases.
+- A "check if it is flaky" request made the thread loop raw test runs outside the wrapper. 0.6.1 adds `--repeat N` to the wrapper (one call, N runs, a verdict of consistent vs flaky failures, the full output shown once, recorded as a note) and the descriptions say never to loop raw test commands.
+- Eager mode escalated a `stuck` failure even though no fix had been tried (+8% quota for a one-line fix). In 0.6.1 reruns of unchanged code no longer make an issue `stuck` or count as failed verifications; they only say the failure is reproducible and should be diagnosed. `stuck` now needs a fix that fails the same way twice.
+- The native expert sub-agent ran tests without the wrapper. In 0.6.1 the expert protocol (both backends) and the native agent's instructions tell the expert to run test suites through the wrapper, without `--step` so nothing is recorded in the executor's task.
 
 **Verified only in local tests and replay, not yet used in a Desktop thread:**
 
-- Repeated-failure classification (`no_code_change`, `same_failure`, `stuck`): no consecutive failures have occurred in Desktop yet (on 2026-12-10 a trap was planted specifically, and the thread found the root cause first time; see 7.3);
+- The `same_failure` classification (a code change with an identical failure);
 - the thread calling the MCP tools `orchestrator_runs`, `orchestrator_issue`, `orchestrator_observe`, `orchestrator_audit` and `orchestrator_index` on its own initiative;
 
 **Candidates, not yet implemented:**
 
 - More adapters (build commands, git; pytest is not done, per the statistics in 7.2);
 
-**Implemented, verified only locally (both need the user to trust the hook in Codex before they take effect; not yet used in Desktop):**
+**Implemented and tested once in Desktop (both need the user to trust the hook in Codex before they take effect):**
 
-- The `PreToolUse` rewrite hook (`relay/rewrite_hook.py`, 7.2);
-- The `PostModelRequest` usage hook filling in failed or retried requests: in projects with a `.relay` folder every request is logged as one line (light mode too), and `orchestrator_observe` lists request counts by status per thread id and time window, replacing the earlier unknown. The values of `status` follow what Codex actually sends; the docs do not list them, so anything other than ok/success/completed counts as `not_ok`.
+- The `PreToolUse` rewrite hook (`relay/rewrite_hook.py`, 7.2, 7.4);
+- The `PostModelRequest` usage hook filling in failed or retried requests: in projects with a `.relay` folder every request is logged as one line (light mode too), and `orchestrator_observe` lists request counts by status per thread id and time window, replacing the earlier unknown. Status values seen in Desktop: `completed`, `cancelled`; anything other than ok/success/completed counts as `not_ok`.
 
 ## 9. Reference implementations
 

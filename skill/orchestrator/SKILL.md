@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Default way of working while this plugin is enabled. Use it automatically, without being asked, for any task that edits code or files in a project (bug fixes, features, refactors, tests, config changes); also when the user invokes $orchestrator. A small change to one or two files with nothing hard needs only the run wrapper named in the orchestrator_runs tool, not this skill (light mode, unless the orchestrator MCP instructions say otherwise). Not for pure questions, explanations or reviews that change nothing, and not when the user says not to. This thread does the work on the everyday executor model and hands only specific hard sub-problems to a stronger expert model through the orchestrator MCP tools, then continues from the expert's handback.
+description: Default way of working while this plugin is enabled. Use it automatically, without being asked, for any task that edits code or files in a project (bug fixes, features, refactors, tests, config changes); also when the user invokes $orchestrator. Light mode comes first: routine edits and bug fixes (even before the cause is known) need only the run wrapper named in the orchestrator_runs tool, not this skill, unless the new code is in a hard area, the change spans 3+ files, a fix fails the same way twice, or the user asks for the expert (light mode applies unless the orchestrator MCP instructions say otherwise). Not for pure questions, explanations or reviews that change nothing, and not when the user says not to. This thread does the work on the everyday executor model and hands only specific hard sub-problems to a stronger expert model through the orchestrator MCP tools, then continues from the expert's handback.
 ---
 
 # Orchestrator mode
@@ -12,13 +12,14 @@ questions or reviews that change nothing, or when the user opts out.
 
 ## 0. Small changes (light mode, unless the MCP instructions do not mention it)
 
-A change to one or two files with nothing hard in it (never parsing, text/Unicode, dates/time zones,
-floating point, concurrency, security, performance, data formats or public APIs, or an unsettled design
-choice; `escalation.md` has the full list)
-needs no task: make it, then run the tests with the wrapper command given in the `orchestrator_runs`
-tool description (no `--step`), and follow its `advice:` lines. Switch to the full workflow below
-(`orchestrator_start`, saying what you already did) as soon as a hard part appears, the same failure
-comes back, the change grows past two files, or the user asks for the expert.
+Routine edits and bug fixes, including a failing test whose cause you do not know yet, need no task:
+make the change, then run the tests with the wrapper command given in the `orchestrator_runs` tool
+description (no `--step`; `--repeat N` to check whether a failure is flaky, never a loop of raw test
+runs), and follow its `advice:` lines. Switch to the full workflow below (`orchestrator_start`, saying
+what you already did) only when the new code you write is in a hard area (parsing, text/Unicode,
+dates/time zones, floating point, concurrency, security, performance, data formats or public APIs) or
+needs an unsettled design choice (`escalation.md` has the full list), the change grows to 3+ files, a
+fix fails the same way twice, or the user asks for the expert.
 
 ## 1. Start
 
@@ -34,7 +35,9 @@ or `codex exec` as a stand-in expert. Act on any `warning` first.
 
 - Run tests with the wrapper command from `next` (`python -m unittest -v`, or a Playwright run such as
   `npm run test:unit` / `npx playwright test`; `--step <step>`; add `--reproduce` for a run that
-  only reproduces a known failure, `--strategy "..."` when retrying a fix). It records the
+  only reproduces a known failure, `--repeat N` to check whether a failure is flaky (never a loop of
+  raw test runs), `--strategy "..."` when retrying a fix). Rerunning unchanged code proves nothing
+  new: once a failure is reproducible, diagnose it rather than escalating. It records the
   verification itself, shows every failure in full and tracks repeats as issues: follow its
   `advice:` lines. Read more of a saved log with `orchestrator_runs` instead of rerunning.
 - Other checks or failed approaches: `orchestrator_record` (`verification` with the exact command

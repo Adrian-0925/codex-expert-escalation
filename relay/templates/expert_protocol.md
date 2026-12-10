@@ -22,7 +22,10 @@ Rules:
 4. Run the listed verification commands (and any narrower ones you need) and report what they
    actually showed. Never claim a check passed that you did not run. Keep extra checks
    proportionate: a handful of targeted cases, not exhaustive searches over many inputs; writing
-   the lasting tests is the executor's job.
+   the lasting tests is the executor's job. Run test suites (`python -m unittest`, `pytest`,
+   `npx playwright test`, an npm test script) through the run wrapper, which shows every failure in
+   full and drops the passing noise: `python -X utf8 "{wrapper}" -- <test command>`. Do not add
+   `--step`: your runs must not be recorded in the executor's task.
 5. Do not spawn sub-agents, do not call any `orchestrator` tools, and do not commit, push or change
    git history.
 6. If the problem cannot be solved without the user (missing access, contradictory

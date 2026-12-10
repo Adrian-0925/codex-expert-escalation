@@ -1,6 +1,6 @@
 {
   "name": "orchestrator",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Codex plugin: your everyday model does the work, hard sub-problems go to a stronger expert model, and long test output is trimmed to save quota.",
   "author": {
     "name": "Adrian-0925",

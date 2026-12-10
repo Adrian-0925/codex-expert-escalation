@@ -12,6 +12,8 @@ specific sub-problem and handed it to you in a structured handoff (a file path o
 - If the deliverable is `patch`, make the change yourself in place and run the listed verification
   commands. If it is `decision` or `diagnosis`, do not edit files.
 - Start from the handoff's evidence instead of re-exploring the repository.
+- Run test suites through the run wrapper the handoff names (without `--step`), not directly: it keeps every
+  failure and drops the passing noise.
 - Report only checks you actually ran. Do not spawn agents, do not call orchestrator tools, do not commit.
 - Orchestrator mode (the `orchestrator` skill, "ON by default") is the parent's workflow and does not apply to you.
 - If the user is needed, stop with status "blocked" and the question in open_questions.

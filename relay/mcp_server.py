@@ -22,12 +22,11 @@ FULL_INSTRUCTIONS = (
     "Codex Orchestrator keeps a task ledger and hands one hard sub-problem at a time to a stronger expert model."
 )
 LIGHT_INSTRUCTIONS = (
-    "ON by default for code edits. Small change (1-2 files, nothing hard): no task, run tests via the "
-    "wrapper in orchestrator_runs. Else follow the `orchestrator` skill (orchestrator_start). Not for "
-    "pure questions or if the user opts out. `workspace` = project root. "
-    "Never small, whatever the size: parsing, text/Unicode, dates/time zones, floating point, concurrency, "
-    "security, performance, data formats or public APIs, an unsettled design choice. "
-    "Switch a small change to the skill if a hard part appears, a failure repeats or it grows past two files. "
+    "ON by default for code edits, not pure questions or user opt-outs; `workspace` = project root. "
+    "Light first, bug fixes too: no task, tests via the orchestrator_runs wrapper. The `orchestrator` skill "
+    "(orchestrator_start) only as orchestrator_runs says: new code in a hard area (parsing, text/Unicode, "
+    "dates/time zones, floating point, concurrency, security, performance, data formats or public APIs, an "
+    "unsettled design choice), 3+ files, a fix that fails the same way twice, or the user asking for the expert. "
     "Codex Orchestrator keeps a task ledger and hands one hard sub-problem at a time to a stronger expert model."
 )
 
@@ -129,12 +128,15 @@ SCHEMAS = {
                        f'Run tests through the wrapper in your shell: python -X utf8 "{RUN_WRAPPER}" '
                        "[--step <plan step>] -- python -m unittest -v (or -- npm run <test script> / npx playwright test; it "
                        "shows every failure in full, keeps the "
-                       "raw log and flags repeated failures; without a task it records nothing else). Light mode "
-                       "(no task) is only for routine edits; a change touching parsing, text/Unicode, dates/time "
-                       "zones, floating point, concurrency, security, performance, data formats or public APIs, or "
-                       "an unsettled design choice is never light, however small: use orchestrator_start, so its "
-                       "hard part can go to the expert. A small change done this way that turns hard, repeats a "
-                       "failure or grows past two files: switch to orchestrator_start.",
+                       "raw log and flags repeated failures; without a task it records nothing else). To check "
+                       "whether a failure is flaky, add --repeat N (one call runs it N times and compares); never "
+                       "loop raw test commands. Light mode (no task, just this wrapper) is the default for routine "
+                       "edits and for bug fixes, even before the cause is known. Use orchestrator_start (so a hard "
+                       "part can go to the expert) only when: the new code you write is in a hard area (parsing, "
+                       "text/Unicode, dates/time zones, floating point, concurrency, security, performance, data "
+                       "formats or public APIs) or needs an unsettled design choice, which is never light, however "
+                       "small; the change grows to 3+ files; a fix fails the same way twice; or the user asks for "
+                       "the expert. Then switch to orchestrator_start, saying what you already did.",
         "properties": {
             "workspace": WS,
             "action": {"type": "string", "enum": ["list", "search", "expand"]},

@@ -109,9 +109,16 @@ Resolved: acceptance was completed after switching to a Plus account. Note that 
 
 ### Not done yet
 
-1. More like-for-like comparisons on real tasks (needs Codex quota); so far only single samples per condition, so no savings figure can be claimed. A small comparison of the same task run three ways (all second-tier / with the expert plugin / all flagship) is still a good design when quota allows.
-2. Repeated-failure detection (`no_code_change`, `same_failure`, `stuck`) has not yet triggered in a Desktop thread.
-3. The native backend has never actually run; the actual fields of the usage hook are unverified.
-4. The `PreToolUse` rewrite hook and the usage hook have not been used in Desktop (they need trusting).
-5. More adapters (pytest, Jest/Vitest, build commands, git); local log statistics so far favoured Playwright and unittest only.
+Tested in Desktop on 2026-12-10 (second round, [docs/quota-optimisation.md](docs/quota-optimisation.md) 7.4): more plugin on/off samples, the `stuck` path end to end, both hooks once trusted, the native backend (sub-agent ran as gpt-6.2-astra / max), and a second automatic escalation of only the hard core. Problems that round found, changed in 0.6.1 (released as v0.6.1 on 2026-12-10) and confirmed fixed in Desktop the same day (section 7.5 of the same doc):
+
+1. On 0.6.0, light mode was not used for a two-file bug fix in 2 of 2 runs; the full flow costs about 3 extra requests. Now: instructions, tool description and skill make light mode the default for bug fixes too.
+2. A "check if it is flaky" request makes the thread loop raw test runs outside the wrapper (49 KB of test output in one run). Now: `--repeat N`.
+3. Eager mode escalates a `stuck` failure even when the bug is simple (+8% quota for a one-line fix). Now: reruns of unchanged code only say "reproducible, diagnose it", and `stuck` needs a fix that fails the same way twice.
+4. The native expert sub-agent runs tests without the wrapper. Now: the expert protocol and the native agent name the wrapper.
+
+Still open:
+
+1. A savings figure: there are still only one or two samples per condition, and Codex's memory of earlier runs of the benchmark task affects every comparison. A fresh benchmark task (and, when quota allows, the same task run all second-tier / with the plugin / all flagship) would give cleaner numbers.
+2. The `same_failure` classification has not occurred in Desktop.
+3. More adapters (pytest, Jest/Vitest, build commands, git); local log statistics so far favoured Playwright and unittest only.
 6. Windows only: install scripts are PowerShell and codex.exe discovery assumes Windows.

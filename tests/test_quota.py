@@ -232,6 +232,47 @@ class RunWrapperTests(WorkspaceBase):
         st = tools.orchestrator_status({"workspace": str(self.ws)})
         self.assertEqual(st["steps"]["reproduce"]["failed_verifications"], 0)
 
+    def test_rerun_of_unchanged_code_is_not_a_failed_verification(self):
+        tools.orchestrator_start({"workspace": str(self.ws), "goal": "fix f", "acceptance_criteria": ["tests pass"],
+                                  "plan": ["fix"]})
+        self.wrap(PY, "-m", "unittest", "-v", opts=("--step", "fix"))
+        _, out = self.wrap(PY, "-m", "unittest", "-v", opts=("--step", "fix"))
+        self.assertIn("as a note, not a failed verification: rerun of unchanged code", out)
+        _, out = self.wrap(PY, "-m", "unittest", "-v", opts=("--step", "fix"))
+        self.assertNotIn("action escalate", out)
+        st = tools.orchestrator_status({"workspace": str(self.ws)})
+        self.assertEqual(st["steps"]["fix"]["failed_verifications"], 1)
+
+    def test_repeat_reports_consistent_and_flaky_failures(self):
+        self.write("test_flaky.py", "import os, unittest\n\nclass F(unittest.TestCase):\n"
+                   "    def test_sometimes(self):\n        p = 'n.txt'\n"
+                   "        n = int(open(p).read()) if os.path.exists(p) else 0\n"
+                   "        with open(p, 'w') as fh:\n            fh.write(str(n + 1))\n"
+                   "        self.assertEqual(n % 2, 0)\n")
+        tools.orchestrator_start({"workspace": str(self.ws), "goal": "fix f", "acceptance_criteria": ["tests pass"],
+                                  "plan": ["check"]})
+        code, out = self.wrap(PY, "-m", "unittest", "-v", opts=("--step", "check", "--repeat", "3"))
+        self.assertEqual(code, 1)
+        self.assertIn("issues: new I1", out)
+        self.assertIn("repeat 2/3: run ", out)
+        self.assertIn("repeat 3/3: run ", out)
+        self.assertIn("failed in every one of 3 runs, so not flaky: FAIL: test_f", out)
+        self.assertIn("flaky, failing in only some of 3 runs: FAIL: test_sometimes", out)
+        self.assertIn("(1/3)", out)
+        self.assertIn("as a note, not a failed verification: flakiness check: 3 runs", out)
+        self.assertEqual(out.count("AssertionError: 1 != 2"), 1)  # full output shown once, not per run
+        st = tools.orchestrator_status({"workspace": str(self.ws)})
+        self.assertEqual(st["steps"]["check"]["failed_verifications"], 0)
+        runs_dir = self.ws / ".relay" / "runs"
+        self.assertEqual(len(list(runs_dir.iterdir())), 3)
+
+    def test_repeat_bounds(self):
+        code, _ = self.wrap(PY, "-m", "unittest", opts=("--repeat", "11"))
+        self.assertEqual(code, 2)
+        code, out = self.wrap(PY, "-c", "print('hi')", opts=("--repeat", "2"))
+        self.assertEqual(code, 0)
+        self.assertIn("repeat verdict", out)
+
     def test_records_verification_in_active_task(self):
         tools.orchestrator_start({"workspace": str(self.ws), "goal": "fix f", "acceptance_criteria": ["tests pass"],
                                   "plan": ["fix"]})
@@ -257,14 +298,16 @@ class LightModeTests(WorkspaceBase):
     def test_instructions_and_tool_description_carry_light_mode(self):
         from relay import mcp_server
         light = mcp_server.build_instructions(True)[:250]
-        for needle in ("ON by default", "Small change", "orchestrator_runs", "`orchestrator` skill",
-                       "orchestrator_start", "pure questions", "workspace"):
+        for needle in ("ON by default", "Light first, bug fixes too", "orchestrator_runs", "`orchestrator` skill",
+                       "orchestrator_start", "pure questions", "workspace", "only as orchestrator_runs says"):
             self.assertIn(needle, light)
-        self.assertNotIn("Small change", mcp_server.build_instructions(False))
+        self.assertNotIn("Light first", mcp_server.build_instructions(False))
         desc = next(t["description"] for t in mcp_server.tool_list() if t["name"] == "orchestrator_runs")
         self.assertIn(str(tools.RUN_WRAPPER), desc)
         self.assertIn("switch to orchestrator_start", desc)
         self.assertIn("never light, however small", desc)
+        self.assertIn("for bug fixes, even before the cause is known", desc)
+        self.assertIn("--repeat N", desc)
         self.assertIn("parsing", mcp_server.build_instructions(True))
 
     def test_repeated_failure_without_a_task_points_to_full_mode(self):
@@ -272,6 +315,9 @@ class LightModeTests(WorkspaceBase):
         _, out = self.wrap(PY, "-m", "unittest", "-v")
         self.assertNotIn("Call orchestrator_start", out)
         self.write("calc.py", "def f(x):\n    return x  # tweak\n")
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertNotIn("Call orchestrator_start", out)  # one failed fix is not stuck yet
+        self.write("calc.py", "def f(x):\n    return x  # another tweak\n")
         _, out = self.wrap(PY, "-m", "unittest", "-v")
         self.assertIn("no orchestrator task is active (light mode). Call orchestrator_start", out)
 
@@ -290,10 +336,21 @@ class IssueTests(WorkspaceBase):
         _, out = self.wrap(PY, "-m", "unittest", "-v")
         self.assertIn("known I1 (no_code_change)", out)
         self.assertNotIn("advice:", out)
+        # Rerunning unchanged code proves the failure is reproducible; it is no failed fix, so no stuck.
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertIn("advice: I1: failed the same way on every run of unchanged code", out)
+        self.assertIn("not a reason to escalate", out)
+        self.assertNotIn("escalate with reason", out)
+        self.assertEqual(issues.load(self.ws)["issues"]["I1"]["status"], "open")
         self.write("calc.py", "def f(x):\n    return x  # tweak\n")
         _, out = self.wrap(PY, "-m", "unittest", "-v")
         self.assertIn("I1 (same_failure)", out)
+        self.assertNotIn("advice:", out)
+        self.write("calc.py", "def f(x):\n    return x  # tweak again\n")
+        _, out = self.wrap(PY, "-m", "unittest", "-v")
+        self.assertIn("I1 (same_failure)", out)
         self.assertIn("advice: I1: the same failure has come back", out)
+        self.assertIn("escalate with reason repeated_failure", out)
         self.assertEqual(issues.load(self.ws)["issues"]["I1"]["status"], "stuck")
         self.write("calc.py", "def f(x):\n    return x * 3\n")
         _, out = self.wrap(PY, "-m", "unittest", "-v")

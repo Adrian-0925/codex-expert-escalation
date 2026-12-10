@@ -70,4 +70,4 @@ The executor model is the current Desktop thread itself. Codex has no interface 
 4. `native` backend: whether `relay_expert` actually runs as astra/high (the tool description says so, but it has not been run).
 5. The actual fields of `token_usage` in the usage hook.
 
-Update: points 1–3 were confirmed in Desktop during the 2026-12-07 acceptance (see [acceptance-baseline.md](acceptance-baseline.md): skill injection, a ~70 s MCP call in code mode, `codex exec` under the Windows sandbox). Points 4 and 5 remain untested.
+Update: points 1–3 were confirmed in Desktop during the 2026-12-07 acceptance (see [acceptance-baseline.md](acceptance-baseline.md): skill injection, a ~70 s MCP call in code mode, `codex exec` under the Windows sandbox). Points 4 and 5 were confirmed on 2026-12-10 (see section 7.4 of [quota-optimisation.md](quota-optimisation.md)): the native sub-agent ran as gpt-6.2-astra / max, and the usage hook's actual fields were recorded.

@@ -3,17 +3,25 @@
 All notable changes to Codex Expert Escalation (formerly Codex Orchestrator, and before that Codex Relay).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/) (pre-1.0, so minor versions may change behaviour).
 
-Only v0.6.0 is a tagged GitHub release; earlier versions exist as commits on `main`.
+Only v0.6.0 and later are tagged GitHub releases; earlier versions exist as commits on `main`.
 Numbers quoted below are from small samples in Codex Desktop (see [docs/quota-optimisation.md](docs/quota-optimisation.md)) and are not a quota-saving percentage.
 
 ## [Unreleased]
+
+## [0.6.1] - 2026-12-10
 
 ### Added
 - GitHub Actions workflow running the offline test suite on Windows with Python 3.11 and 3.13 on every push and pull request.
 - English README, docs and HANDOFF. The Chinese originals are kept as `README.zh-CN.md`, `HANDOFF.zh-CN.md` and `docs/zh-CN/`.
 - This changelog.
+- Second round of Codex Desktop results (docs/quota-optimisation.md 7.4): more plugin on/off samples, the `stuck` path end to end, both optional hooks once trusted, the native backend, and a second automatic escalation.
+- Desktop retest of 0.6.1 (docs/quota-optimisation.md 7.5): bug fixes stay in light mode (7 requests, 2 of 2 runs), a flakiness check uses `--repeat` with no expert, and the native expert runs the suite through the wrapper (shown 480 bytes of a 15 KB log).
+- Run wrapper `--repeat N` (2–10): runs the tests N times in one call, shows the full output once, and reports which failures came back every time and which are flaky. Recorded as a note, not as failed verifications.
 
 ### Changed
+- Light mode is the default for routine edits and bug fixes, even before the cause is known (MCP instructions, `orchestrator_runs` description, skill). A task is opened only for new code in a hard area, 3+ files, a fix that fails the same way twice, or the user asking for the expert. On 0.6.0 a two-file bug fix opened a task in 2 of 2 Desktop runs.
+- Reruns of unchanged code no longer make an issue `stuck` or count as failed verifications in a task; they report the failure as reproducible and advise diagnosing it, explicitly not escalating. `stuck` (and the escalation advice) now needs a fix that fails the same way twice. On 0.6.0 a one-line bug was escalated after three plain reruns.
+- The expert (exec and native) is told to run test suites through the wrapper, without `--step`.
 - `README.md` is now the English README.
 - HANDOFF reorganised: current names and repository address, and section 11 split into "done" and "not done yet".
 
@@ -122,5 +130,6 @@ First version of the quota-optimisation layer. Models, efforts and acceptance cr
 - `$relay` skill, `relay_expert` agent, install/uninstall scripts, demo task, offline tests with a stand-in codex.
 - MIT licence and non-affiliation notice. Passed minimal acceptance in Codex Desktop (one manually triggered escalation; see [docs/acceptance-baseline.md](docs/acceptance-baseline.md)).
 
-[Unreleased]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/Adrian-0925/codex-expert-escalation/releases/tag/v0.6.0

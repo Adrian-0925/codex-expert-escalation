@@ -113,6 +113,7 @@ token 不等于订阅额度；没有计算任何节省比例。
 7. 0.6.0（2026-12-10）：对外名称定为 Codex Expert Escalation，仓库改名为 `codex-expert-escalation`，发布 v0.6.0。同日，主 README 和文档改用英文（原中文文档保存在 README.zh-CN.md、HANDOFF.zh-CN.md 和 docs/zh-CN/），GitHub Actions 在 Windows 上用 Python 3.11 和 3.13 运行离线测试，并加入 CHANGELOG.md。
 8. 0.6.1（2026-12-10）：修复第二轮 Desktop 测试发现的问题，包括修 bug 时使用轻量模式、`--repeat`、单纯重跑不升级，以及专家使用包装命令。也修复了首批 CI 运行发现的问题：字节码被计为代码改动、Python 3.11 出现「Ran 0 tests ... OK」、不到 0.05 秒的专家运行未计数，以及一个测试辅助函数吞掉断言失败。已发布 v0.6.1。
 9. 0.6.2（2026-12-10）：加入 pytest 输出适配器（包括 pytest 9 的原生子测试报告），在分支上用 Codex（gpt-6.2-sol / high）实现，并用真实的 pytest 9.2 输出核对。用 `scripts/bench_exec.py` 和测试样例 `examples/bench-shipping` 做了无界面基准测试（见 [docs/quota-optimisation.md](docs/zh-CN/quota-optimisation.md) 第 7.6 节）。README 新增成本更低的专家配置示例，`tests/test_meta.py` 防止测试辅助函数覆盖 `unittest.TestCase` 的成员。已发布 v0.6.2。
+10. 0.6.3（2026-12-10）：Jest 和 Vitest 适配器，以及 macOS/Linux 支持（install.sh、codex 查找、POSIX 相关修复，CI 覆盖 Windows、Ubuntu 和 macOS）。两项分别由 Codex（gpt-6.2-sol）在各自分支上并行完成，审查后合并；中文文档重新同步；长输出对照（docs/quota-optimisation.md 第 7.7 节）。构建命令的适配器不做了：它们的输出几乎全是错误信息，没有可折叠的内容。
 
 ### 尚未完成
 
@@ -126,6 +127,5 @@ token 不等于订阅额度；没有计算任何节省比例。
 仍待解决：
 
 1. 量化节省幅度：已在两种输出规模上做无界面对照，每种条件各 3 次（[docs/quota-optimisation.md](docs/zh-CN/quota-optimisation.md) 第 7.6、7.7 节）。包装命令把测试输出减少了 82%（42 KB）和 94%（161 KB），但都没能证明省了 token：Codex 似乎会在模型看到之前截短很长的命令输出，所以关插件时模型也没有为完整输出付费。只有在别的任务类型（失败信息埋在输出中间、多次重跑）可能出现差别时才值得再测。
-2. Desktop 中还未出现过 `same_failure` 判定。
-3. 更多适配器：Jest/Vitest 和构建命令（unittest、pytest 和 Playwright 已完成）。本机日志显示这些命令运行次数很少。
-4. 目前仅支持 Windows。安装脚本用 PowerShell，codex.exe 的查找逻辑也假定运行在 Windows 上。
+2. `same_failure` 分类在 Desktop 里还没出现过（只在离线测试里验证过；需要线程的修复以同样方式失败两次，没法强行触发）。
+3. macOS 和 Linux：CI 上的离线测试已覆盖；在这两个系统上用真实 Codex 安装和使用插件还没验证。

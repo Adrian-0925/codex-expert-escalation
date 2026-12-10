@@ -108,6 +108,7 @@ Resolved: acceptance was completed after switching to a Plus account. Note that 
 7. 0.6.0 (2026-12-10): public name Codex Expert Escalation, repository renamed to `codex-expert-escalation`, release v0.6.0 published. Same day: main README and docs in English (Chinese originals in README.zh-CN.md, HANDOFF.zh-CN.md, docs/zh-CN/), GitHub Actions running the offline tests on Windows with Python 3.11 and 3.13, CHANGELOG.md.
 8. 0.6.1 (2026-12-10): fixes from the second Desktop round (light mode for bug fixes, `--repeat`, no escalation on plain reruns, expert uses the wrapper), plus bugs found by the first CI runs (bytecode counted as a code change, "Ran 0 tests ... OK" on Python 3.11, sub-0.05 s expert runs not counted, a test helper that swallowed assertion failures). Released as v0.6.1.
 9. 0.6.2 (2026-12-10): pytest output adapter (including pytest 9's native subtest reporting), implemented with Codex (gpt-6.2-sol / high) on a branch and checked against real pytest 9.2 output; headless benchmark `scripts/bench_exec.py` with the fixture `examples/bench-shipping` (results in [docs/quota-optimisation.md](docs/quota-optimisation.md) 7.6); a cheaper-expert example in the README; `tests/test_meta.py` guarding against test helpers that override `unittest.TestCase` members. Released as v0.6.2.
+10. 0.6.3 (2026-12-10): Jest and Vitest adapters and macOS/Linux support (install.sh, codex lookup, POSIX fixes, CI on Windows, Ubuntu and macOS), each done by Codex (gpt-6.2-sol) on its own branch in parallel and reviewed before merging; Chinese docs re-synced; long-output benchmark (docs/quota-optimisation.md 7.7). Build-command adapters were dropped: their output is almost all errors, so there is nothing to fold.
 
 ### Not done yet
 
@@ -121,6 +122,5 @@ Tested in Desktop on 2026-12-10 (second round, [docs/quota-optimisation.md](docs
 Still open:
 
 1. A savings figure: measured headless on two output sizes, 3 runs per condition each ([docs/quota-optimisation.md](docs/quota-optimisation.md) 7.6 and 7.7). The wrapper cut test output by 82% (42 KB) and 94% (161 KB), but no token saving could be shown: Codex appears to shorten long command output before the model sees it, so plugin-off runs did not pay for the full output either. Left open only in case a different kind of task (failures buried mid-output, many reruns) shows a difference.
-2. The `same_failure` classification has not occurred in Desktop.
-3. More adapters: Jest/Vitest and build commands (unittest, pytest and Playwright are done); local log statistics show few runs of these.
-4. Windows only: install scripts are PowerShell and codex.exe discovery assumes Windows.
+2. The `same_failure` classification has not occurred in Desktop (verified in the offline tests only; it needs a thread whose fix fails the same way twice, which cannot be forced).
+3. macOS and Linux: covered by the offline suite on CI; installing and using the plugin with real Codex on those systems is not verified.

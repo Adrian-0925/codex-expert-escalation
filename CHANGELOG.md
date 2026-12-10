@@ -8,6 +8,16 @@ Numbers quoted below are from small samples in Codex Desktop (see [docs/quota-op
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-10
+
+### Added
+- Jest and Vitest output adapters: `jest`, `vitest run` (through npx, pnpm exec, yarn, node entry points or package.json scripts; watch mode is never wrapped). Failure blocks are kept whole and tracked by file plus the full title chain; suites that fail to load count as errors; anything that cannot be reconciled with the summary passes through unchanged. Implemented with Codex (gpt-6.2-sol / high) and checked against real Jest 30.5 and Vitest 5.1 output.
+- macOS and Linux: `scripts/install.sh` / `scripts/uninstall.sh` (plugin mode, `--dry-run`, `--with-native-agent`), `codex` found on PATH (and the CLI bundled with the macOS app), POSIX process-group cleanup and shell quoting. The offline suite now runs on Ubuntu and macOS as well as Windows; real use with Codex on those systems is not verified yet.
+- `examples/bench-shipping-large` and docs/quota-optimisation.md 7.7: with 161 KB of test output the wrapper cut it by 94%, but no token saving could be shown, because Codex appears to shorten long command output before the model sees it.
+
+### Changed
+- The Chinese HANDOFF and `docs/zh-CN/` are translations of the English versions again, in sync as of 2026-12-10.
+
 ## [0.6.2] - 2026-12-10
 
 ### Added
@@ -147,7 +157,8 @@ First version of the quota-optimisation layer. Models, efforts and acceptance cr
 - `$relay` skill, `relay_expert` agent, install/uninstall scripts, demo task, offline tests with a stand-in codex.
 - MIT licence and non-affiliation notice. Passed minimal acceptance in Codex Desktop (one manually triggered escalation; see [docs/acceptance-baseline.md](docs/acceptance-baseline.md)).
 
-[Unreleased]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/Adrian-0925/codex-expert-escalation/releases/tag/v0.6.0

@@ -1,425 +1,427 @@
-# 保持模型能力的额度优化：第一版（2026-12-08）
+# Quota optimisation that keeps model capability: first version (2026-12-08)
 
-目标：减少重复读取、无关工具输出、机械数据搬运和无效重试。用户选的模型、推理强度和验收要求一律不动。原有的多模型路由（执行模型 + 专家）照常保留，也算进总消耗。
+> [中文](zh-CN/quota-optimisation.md).
 
-第一版只做三件事：**观察模块**、**一个输出适配器**（Python `unittest`）、**基本的失败记录**。拿到实际结果后再扩展。
+Goal: cut repeated reads, irrelevant tool output, mechanical data shuffling and pointless retries. The model, reasoning effort and acceptance criteria the user chose are never changed. The existing multi-model routing (executor + expert) stays as it is and counts towards the total.
 
-## 1. 环境核实
+The first version does only three things: **an observation module**, **one output adapter** (Python `unittest`) and **basic failure records**. It will be extended once there are real results.
 
-| 项目 | 结果 | 依据 |
+## 1. Environment check
+
+| Item | Result | Basis |
 |---|---|---|
-| Desktop 版本 | Codex Desktop（MSIX `OpenAI.Codex`）26.1201.5006.0 | `Get-AppxPackage` |
-| 内置 codex | 0.174.0-alpha.17 | 内置 `codex.exe --version` |
-| 执行环境 | Chat 与 Work 合并后，新对话选「This computer」时在本机执行：会话日志里 `environments.local`，shell 为 PowerShell，工作区可写，网络受限 | 本机会话日志（只读） |
-| 编排方式 | 线程用 `exec` 代码单元（JavaScript）编排工具调用，内含 shell 命令和 MCP 调用，长任务用 `wait` 等待 | 会话日志里的工具名统计：`exec`、`wait` |
-| MCP | 插件自带的 MCP 服务正常加载；每次调用都带 `_meta["x-codex-turn-metadata"]`（模型、推理强度、线程 id） | Desktop 实测（0.4.0） |
-| hooks | `hooks` 功能为 stable，Desktop 也支持；但需要用户在设置里信任才会运行。`PostToolUse` 不能替换 MCP 工具的输出（`updatedMCPToolOutput` 尚不支持），`PreToolUse` 可以改写输入。`PostModelRequest` 带 token 用量和请求状态 | `codex features list`；官方文档 learn.chatgpt.com/docs/hooks（文档未标版本） |
-| 可得用量数据 | 本机线程的会话日志 `~/.codex/sessions/YYYY/MM/DD/rollout-*-<线程id>.jsonl` 有：每个请求的 token（输入、缓存、输出、推理），模型，推理强度，速度档位（`service_tier`），每次请求后的账户额度百分比，每条命令的输出、退出码、耗时，MCP 调用结果，回合耗时，中断，压缩；自动审查子会话（`guardian_review`）用 `parent_thread_id` 关联到线程 | 只读解析本机会话日志 |
-| 拿不到的 | 失败或重试的模型请求（会话日志没有，需要信任 `PostModelRequest` hook 才有）；云端线程（本机没有日志） | 同上 |
+| Desktop version | Codex Desktop (MSIX `OpenAI.Codex`) 26.1201.5006.0 | `Get-AppxPackage` |
+| Bundled codex | 0.174.0-alpha.17 | bundled `codex.exe --version` |
+| Execution environment | Since Chat and Work were merged, a new conversation with "This computer" selected runs locally: `environments.local` in the session log, PowerShell as the shell, writable workspace, restricted network | Local session logs (read-only) |
+| Orchestration | The thread orchestrates tool calls with `exec` code cells (JavaScript) containing shell commands and MCP calls, and waits on long jobs with `wait` | Tool name counts in session logs: `exec`, `wait` |
+| MCP | The plugin's MCP server loads normally; every call carries `_meta["x-codex-turn-metadata"]` (model, reasoning effort, thread id) | Desktop test (0.4.0) |
+| Hooks | The `hooks` feature is stable and Desktop supports it, but hooks only run once the user trusts them in settings. `PostToolUse` cannot replace an MCP tool's output (`updatedMCPToolOutput` not yet supported); `PreToolUse` can rewrite input. `PostModelRequest` carries token usage and request status | `codex features list`; official docs learn.chatgpt.com/docs/hooks (no version stated) |
+| Usage data available | The local thread's session log `~/.codex/sessions/YYYY/MM/DD/rollout-*-<thread id>.jsonl` has: tokens per request (input, cached, output, reasoning), model, reasoning effort, speed tier (`service_tier`), the account quota percentage after each request, each command's output, exit code and duration, MCP call results, turn durations, interruptions, compactions; auto-review sub-sessions (`guardian_review`) link to the thread via `parent_thread_id` | Read-only parsing of local session logs |
+| Not available | Failed or retried model requests (not in the session log; only via a trusted `PostModelRequest` hook); cloud threads (no local log) | Same |
 
-没有把 CLI 的结果当作 Desktop 的结果：上表每一行都来自 Desktop 自己写出的日志，或 Desktop 里的实测。
+CLI results were not taken as Desktop results: every row above comes from logs Desktop itself wrote, or from tests in Desktop.
 
-## 2. 实现了什么
+## 2. What was implemented
 
-### 2.1 观察模块（`relay/observe.py`，工具 `orchestrator_observe`，并入 `orchestrator_finish`）
+### 2.1 Observation module (`relay/observe.py`, tool `orchestrator_observe`, also part of `orchestrator_finish`)
 
-- 只读解析线程自己的会话日志，不调用任何模型。账号和用户 ID 不读进报告。
-- 四类数字分开显示，不混算：
-  - **字节**：工具输出的实际大小；
-  - **估算 token**：字节 / 4，明确标为估算；
-  - **实际 token**：Codex 记录的每个请求的用量；
-  - **账户额度**：Codex 记录的额度百分比。它是整个账户共用的（其他线程、自动审查、专家都算在内），所以对本线程只是上限。
-- 还统计：
-  - 重复执行的同一命令、重复读取的同一文件；
-  - `wait` 轮询次数；
-  - 子会话（自动审查）的开销；
-  - 专家运行（数字来自账本）；
-  - 每次升级期间执行线程自己的开销；
-  - 回合完成、中断、压缩的次数。
-- 拿不到的数据写成 unknown，不猜。
+- Parses the thread's own session log read-only, with no model calls. Account and user IDs are not read into reports.
+- Four kinds of number are shown separately, never mixed:
+  - **Bytes**: the actual size of tool output;
+  - **Estimated tokens**: bytes / 4, clearly marked as an estimate;
+  - **Actual tokens**: the usage Codex recorded for each request;
+  - **Account quota**: the quota percentage Codex recorded. It is shared by the whole account (other threads, auto-review and the expert all count), so for this thread it is only an upper bound.
+- It also counts:
+  - the same command run repeatedly, the same file read repeatedly;
+  - `wait` polls;
+  - the cost of sub-sessions (auto-review);
+  - expert runs (numbers from the ledger);
+  - the executor thread's own cost during each escalation;
+  - completed turns, interruptions and compactions.
+- Anything it cannot get is written as unknown, never guessed.
 
-### 2.2 输出适配器（`relay/unittest_adapter.py`、`relay/runs.py`、`orchestrator_run.py`）
+### 2.2 Output adapter (`relay/unittest_adapter.py`, `relay/runs.py`, `orchestrator_run.py`)
 
-- 线程在自己的 shell 里运行包装命令，所以命令仍受线程沙箱约束：`python -X utf8 <插件>/orchestrator_run.py --step <步骤> -- python -m unittest -v`。
-- 命令完整执行。stdout 和 stderr 按原顺序存入 `.relay/runs/<run_id>/raw.log`，另有 `meta.json`：命令、目录、起止时间、退出码、代码版本（HEAD + 改动文件哈希）、字节数、行数。每次运行一个新目录，从不覆盖。
-- 结构化结果包含：
-  - 退出码和运行状态；
-  - 通过、失败、错误、跳过、预期失败、意外成功的计数；
-  - **每个失败块和错误块完整保留**（含完整堆栈）；
-  - 跳过原因；
-  - **失败块以外的其他输出原样保留**（测试打印、警告及其源码行、日志、摘要之后的内容）。
+- The thread runs the wrapper command in its own shell, so the command is still bound by the thread's sandbox: `python -X utf8 <plugin>/orchestrator_run.py --step <step> -- python -m unittest -v`.
+- The command runs in full. stdout and stderr are saved, in their original order, to `.relay/runs/<run_id>/raw.log`, with a `meta.json`: command, folder, start and end time, exit code, code version (HEAD + hashes of changed files), bytes and lines. Every run gets a new folder; nothing is overwritten.
+- The structured result contains:
+  - the exit code and run status;
+  - counts of passed, failed, errors, skipped, expected failures and unexpected successes;
+  - **every failure block and error block in full** (with the full traceback);
+  - skip reasons;
+  - **all other output outside the failure blocks, as is** (test prints, warnings and their source lines, logs, anything after the summary).
 
-  只省掉两类内容：通过的测试行和进度点。前提是摘要行的计数能对上。
-- 以下情况一律原样透传，并说明原因：
-  - 不认识的命令或格式；
-  - 计数对不上；
-  - 不止一个摘要；
-  - 解析器出错；
-  - 超时或中断；
-  - 程序启动失败；
-  - 日志存不下；
-  - 结构化结果不比原文短。
-- 原文回读用 `orchestrator_runs`：
-  - `list`：列出最近的运行；
-  - `search`：子串或正则搜索，带行号和上下文；
-  - `expand`：按行号区间展开。
+  Only two kinds of content are dropped: passing-test lines and progress dots, and only when the counts in the summary line add up.
+- In the following cases the output passes through unchanged, with the reason given:
+  - an unrecognised command or format;
+  - counts that do not add up;
+  - more than one summary;
+  - a parser error;
+  - a timeout or interruption;
+  - the program failing to start;
+  - the log cannot be saved;
+  - the structured result is not shorter than the original.
+- Reading the original back uses `orchestrator_runs`:
+  - `list`: recent runs;
+  - `search`: substring or regex search, with line numbers and context;
+  - `expand`: expand a range of lines.
 
-### 2.3 失败与审查问题记录（`relay/issues.py`，工具 `orchestrator_issue`）
+### 2.3 Failure and review issue records (`relay/issues.py`, tool `orchestrator_issue`)
 
-- 每个问题记录：编号、证据、尝试过的修复（`--strategy`）、出现时的代码版本、当前状态。存在 `.relay/issues.json`，跨任务保留。
-- 同一个失败测试始终是同一个编号。已报告的审查问题再次报告时，返回原编号（`already_reported`），不会作为新发现。
-- 每次出现会被判定为下面一种：
+- Each issue records: an id, evidence, fixes tried (`--strategy`), the code version when it appeared, and its current status. Stored in `.relay/issues.json`, kept across tasks.
+- The same failing test always has the same id. A review issue reported again returns the original id (`already_reported`) rather than counting as a new finding.
+- Each occurrence is classified as one of:
 
-  | 判定 | 含义 | 是否计入"无效重复" |
+  | Classification | Meaning | Counts as a "pointless repeat"? |
   |---|---|---|
-  | `no_code_change` | 代码没改，只是重跑 | 计入 |
-  | `same_failure` | 代码改了，失败一模一样，也没给新策略 | 计入 |
-  | `same_failure_new_strategy` | 失败一样，但换了策略 | 不计入 |
-  | `new_evidence` | 失败内容变了 | 不计入，并清零连续次数 |
-  | `regressed` | 曾经通过，又失败了 | 不计入 |
+  | `no_code_change` | Code unchanged, just rerun | Yes |
+  | `same_failure` | Code changed, identical failure, no new strategy given | Yes |
+  | `same_failure_new_strategy` | Same failure, but a new strategy | No |
+  | `new_evidence` | The failure itself changed | No, and resets the streak |
+  | `regressed` | Passed before, failing again | No |
 
-  无效重复达到阈值（沿用 `max_failed_verifications_per_step`，默认 2），问题会被标为 `stuck`，并建议诊断、换策略或升级。
-- 不会自动标记成功：
-  - 失败测试的问题，只有之后某次运行显示该测试通过（需要 `-v` 才能看到测试名），才会变成 `passing`；不带 `-v` 的运行只会提示"未确认"；
-  - 审查问题标 `fixed` 必须给证据；
-  - 失败测试的问题不能手动标 `fixed`。
-- 代码改动后仍要验证：`orchestrator_finish` 会比较当前代码版本和最后一次包装运行时的版本。不一致就报 `stale`，提醒重新跑测试。
+  When pointless repeats reach the threshold (reusing `max_failed_verifications_per_step`, default 2), the issue is marked `stuck` and diagnosing, changing strategy or escalating is suggested.
+- Nothing is marked as succeeded automatically:
+  - an issue for a failing test only becomes `passing` when a later run shows that test passing (which needs `-v` to show test names); a run without `-v` only says "not confirmed";
+  - marking a review issue `fixed` requires evidence;
+  - an issue for a failing test cannot be marked `fixed` by hand.
+- Verification is still required after code changes: `orchestrator_finish` compares the current code version with the version at the last wrapped run. If they differ it reports `stale`, as a reminder to rerun the tests.
 
-## 3. 回放验证（本机，只读）
+## 3. Replay check (local, read-only)
 
-`scripts/replay_check.py` 把本机会话日志里所有真实的 `-m unittest` 输出，加上包装器保存的原始日志，逐条交给适配器。检查三件事：
+`scripts/replay_check.py` feeds every real `-m unittest` output in the local session logs, plus the raw logs saved by the wrapper, through the adapter one by one. It checks three things:
 
-- 计数是否对得上；
-- 每个 FAIL/ERROR 标题、每个堆栈的最后一行、每条警告是否都出现在结构化结果里；
-- 结构化结果是否比原文长。
+- whether the counts add up;
+- whether every FAIL/ERROR header, the last line of every traceback, and every warning appears in the structured result;
+- whether the structured result is longer than the original.
 
-| 回放语料 | 条数 | 解析 | 透传 | 信息缺失 | 比原文长 |
+| Replay corpus | Items | Parsed | Passed through | Information lost | Longer than original |
 |---|---|---|---|---|---|
-| 会话日志（60 天内）+ 包装器日志 | 15 | 15 | 0 | 0 | 0 |
+| Session logs (last 60 days) + wrapper logs | 15 | 15 | 0 | 0 | 0 |
 
-第一轮回放发现了一处信息缺失：警告的第二行（源码行）和一行提示被丢掉了。改为"失败块以外的输出原样保留"后，信息缺失降为 0。
+The first replay round found one loss of information: the second line of a warning (the source line) and one hint line were dropped. After changing to "keep output outside failure blocks as is", information lost fell to 0.
 
-这批语料的原文共 31,493 字节，结构化结果 25,295 字节。它们大多是小型套件或以失败为主，所以压缩很少。这里只是**输出字节**的变化，不是 token，更不是订阅额度。
+The originals in this corpus total 31,493 bytes and the structured results 25,295 bytes. Most are small suites or mostly failures, so there is little to compress. This is only a change in **output bytes**, not tokens, and certainly not subscription quota.
 
-## 4. Desktop 实测观察（今天的 3 个测试线程，只读回放）
+## 4. Observations from Desktop (today's 3 test threads, read-only replay)
 
-| 线程 | 模型 / 档位 / 速度档 | 请求数 | 实际输入 token（其中缓存） | 输出 token | 工具输出字节（估算 token） | 账户额度 5h（账户级） | 专家 |
+| Thread | Model / effort / speed tier | Requests | Actual input tokens (cached) | Output tokens | Tool output bytes (estimated tokens) | Account quota, 5h (account-wide) | Expert |
 |---|---|---|---|---|---|---|---|
-| word_lengths（不降级测试） | gpt-6.2-astra / max / default | 16 | 649,785（568,576） | 8,420 | 38,326（≈9,581） | 29% → 46% | 跳过 |
-| display_width（不点名测试） | gpt-6.2-sol / medium / default | 17 | 731,088（685,952） | 5,695 | 29,003（≈7,250） | 47% → 50% | 无 |
-| wrap_text（积极升级测试） | gpt-6.2-sol / medium / default | 70 | 3,473,545（3,413,504） | 8,788 | 72,103（≈18,025） | 50% → 82% | 1 次，871 秒 |
+| word_lengths (no-downgrade test) | gpt-6.2-astra / max / default | 16 | 649,785 (568,576) | 8,420 | 38,326 (≈9,581) | 29% → 46% | Skipped |
+| display_width (unprompted test) | gpt-6.2-sol / medium / default | 17 | 731,088 (685,952) | 5,695 | 29,003 (≈7,250) | 47% → 50% | None |
+| wrap_text (eager escalation test) | gpt-6.2-sol / medium / default | 70 | 3,473,545 (3,413,504) | 8,788 | 72,103 (≈18,025) | 50% → 82% | 1, 871 s |
 
-**发现：升级期间的轮询。** wrap_text 那次，专家运行的 14.5 分钟里，执行线程自己发了 61 个模型请求，其中 41 次是间隔 1 秒的 `wait` 轮询。这些请求共有 3,019,744 输入 token（99.4% 命中缓存），输出 5,887。缓存 token 在额度里怎么计价不公开，所以这里只报 token，不折算额度。
+**Finding: polling during escalation.** In the wrap_text run, during the expert's 14.5 minutes the executor thread sent 61 model requests of its own, 41 of them `wait` polls one second apart. These requests used 3,019,744 input tokens (99.4% from cache) and 5,887 output. How cached tokens count against quota is not public, so only tokens are reported here, not converted to quota.
 
-已做的处理：
+What was done about it:
 
-- 技能和 `orchestrator_escalate` 的工具说明里，要求用长间隔等待、不要轮询；
-- `orchestrator_finish` 的报告会单独列出"升级期间执行线程自己的请求数、轮询数和 token"。
+- The skill and the `orchestrator_escalate` tool description now ask for long waits instead of polling;
+- the `orchestrator_finish` report lists separately "the executor thread's own requests, polls and tokens during escalation".
 
-**这条改动还没在 Desktop 里复测。**
+**This change has not yet been retested in Desktop.**
 
-## 5. 配置与上下文审计（第五项）
+## 5. Config and context audit (item 5)
 
-`relay/audit.py`，工具 `orchestrator_audit`，命令行 `python -m relay.audit <项目目录>`。全程只读，不调用模型，也不改任何配置。
+`relay/audit.py`, tool `orchestrator_audit`, command line `python -m relay.audit <project folder>`. Entirely read-only: no model calls and no config changes.
 
-它检查以下内容：
+It checks:
 
-| 检查项 | 怎么查 |
+| Check | How |
 |---|---|
-| 速度档位 | `config.toml` 的 `service_tier`，以及最近 30 个线程实际用的档位（取自会话日志） |
-| 指令文件 | 全局和项目里每一级目录的 `AGENTS.md` / `AGENTS.override.md`：大小、估算 token、是否超过 `project_doc_max_bytes`（默认 32 KiB，超出会被截断） |
-| 实际注入 | 这个项目最近一个线程的会话日志里，Codex 实际放进上下文的 AGENTS 文字有多大、列出了几个技能 |
-| 重复 | 指令文件和技能描述之间完全相同的行（按规范化后的文字比对） |
-| 可能冲突 | 同一主题的两条规则（字词重合 ≥ 50%）里，一条是否定。只标出来让人判断，不自动下结论 |
-| 过时内容 | 写了但已不存在的路径；本插件已改名的旧工具名（`relay_*`）或不存在的 `orchestrator_*` 工具名 |
-| 技能 | 每轮都会列出的技能描述总量和最大的几个。技能正文要用时才读，所以长内容放进技能比放进 AGENTS.md 更省 |
-| 本插件自己的注入 | 说明加工具定义的大小，以及和上次审计相比有没有变化（内容按版本固定，不含每次调用都变的内容，所以能留在提示缓存里） |
+| Speed tier | `service_tier` in `config.toml`, and the tier actually used by the last 30 threads (from session logs) |
+| Instruction files | `AGENTS.md` / `AGENTS.override.md` globally and in every folder level of the project: size, estimated tokens, whether over `project_doc_max_bytes` (default 32 KiB; anything over is truncated) |
+| What is actually injected | How large the AGENTS text Codex actually put into context was, and how many skills were listed, according to this project's latest thread's session log |
+| Duplicates | Identical lines across instruction files and skill descriptions (compared after normalisation) |
+| Possible conflicts | Two rules on the same topic (≥ 50% word overlap) where one is a negation. Only flagged for a person to judge; no conclusion drawn automatically |
+| Stale content | Paths mentioned that no longer exist; this plugin's old renamed tool names (`relay_*`) or `orchestrator_*` names that do not exist |
+| Skills | Total size of the skill descriptions listed every turn, and the largest ones. Skill bodies are only read when used, so long content is cheaper in a skill than in AGENTS.md |
+| This plugin's own injection | The size of its instructions plus tool definitions, and whether that changed since the last audit (the content is fixed per version and has nothing that changes per call, so it can stay in the prompt cache) |
 
-**失效规则：** 结果带 `inputs_hash`，覆盖所有读过的文件；任何一个文件变了，结果就过期，需要重跑。审计结果不缓存，唯一保存的是本插件注入内容的哈希。
+**Invalidation:** the result carries an `inputs_hash` covering every file read; if any of them changes, the result is out of date and must be rerun. Audit results are not cached; the only thing saved is the hash of this plugin's injected content.
 
-在测试项目上的实际结果：
+Actual results on the test project:
 
-- 配置的速度档位是 `default`，但最近 30 个线程里有 7 个用了 `priority`（更快的档位），23 个用了 `default`。
-- 全局 AGENTS.md 1,057 字节，约 264 token；会话日志里实际注入 1,055 字节，两者一致。
-- 每轮列出 45 个技能，描述共 12,364 字节，约 3,091 token；最大的是 openai-docs（624 字节）。
-- 本插件的说明和工具定义共 8,485 字节，约 2,121 token。
-- 没有重复、冲突或过时引用。
+- The configured speed tier is `default`, but of the last 30 threads, 7 used `priority` (the faster tier) and 23 used `default`.
+- Global AGENTS.md is 1,057 bytes, about 264 tokens; the session log shows 1,055 bytes actually injected, consistent.
+- 45 skills are listed every turn, with descriptions totalling 12,364 bytes, about 3,091 tokens; the largest is openai-docs (624 bytes).
+- This plugin's instructions and tool definitions total 8,485 bytes, about 2,121 tokens.
+- No duplicates, conflicts or stale references.
 
-**项目知识的轻量索引：** `relay/kindex.py`，工具 `orchestrator_index`。
+**A light index of project knowledge:** `relay/kindex.py`, tool `orchestrator_index`.
 
-- 它只给项目自己的 Markdown 文档（README、AGENTS.md、HANDOFF.md、docs/ 下的文件）建一张"标题 → 行号区间"的图，存在 `.relay/index.json`。
-- 线程先查主题，再只读那几行，不用整份文件读进来。
-- **失效规则：** 每条记录都带文件的 SHA-1，每次查询前都会核对：文件变了就重建这一份，文件删了就去掉，新文件会补进来。所以不会返回过期的行号。
+- It only maps the project's own Markdown docs (README, AGENTS.md, HANDOFF.md, files under docs/) as "heading → line range", stored in `.relay/index.json`.
+- The thread looks up a topic first, then reads only those lines instead of the whole file.
+- **Invalidation:** every entry carries the file's SHA-1, checked before every query: a changed file is re-indexed, a deleted one removed, a new one added. So it never returns stale line numbers.
 
-## 6. 切换成本：长会话分阶段换模型 vs 稳定主会话加局部专家（第六项）
+## 6. Switching cost: switching models in phases of a long session vs a stable main session with a local expert (item 6)
 
-`scripts/routing_cost.py` 只读统计本机 60 天内的会话日志和本项目账本，只输出汇总数字。
+`scripts/routing_cost.py` reads the local session logs of the last 60 days and this project's ledger, read-only, and outputs only aggregate numbers.
 
-### 6.1 在同一个线程里换模型或推理强度（方案 A 的代价）
+### 6.1 Switching model or reasoning effort within one thread (the cost of approach A)
 
-数据来自 355 个有用量记录的线程、18,927 对相邻请求。为了不把"缓存过期"算成"切换"的代价，按两次请求的间隔分组比较：
+Data from 355 threads with usage records, 18,927 pairs of consecutive requests. So as not to count "cache expired" as the cost of "switching", pairs are grouped by the gap between the two requests:
 
-| 情况 | 对数 | 后一次请求的缓存命中（中位数） | 未命中缓存的输入 token（中位数） | 上下文大小（中位数） |
+| Case | Pairs | Cache hit on the later request (median) | Uncached input tokens (median) | Context size (median) |
 |---|---|---|---|---|
-| 换了模型或强度，间隔 ≤ 5 分钟 | 17 | 10.4% | 126,614 | 151,177 |
-| 换了模型或强度，间隔 > 5 分钟 | 6 | 11.2% | 166,907 | 216,271 |
-| 没换，间隔 ≤ 5 分钟 | 18,704 | 99.5% | 805 | 148,185 |
-| 没换，间隔 5–60 分钟 | 146 | 85.5% | 8,588 | 83,619 |
-| 没换，间隔 > 60 分钟 | 54 | 10.0% | 129,119 | 171,727 |
+| Switched model or effort, gap ≤ 5 min | 17 | 10.4% | 126,614 | 151,177 |
+| Switched model or effort, gap > 5 min | 6 | 11.2% | 166,907 | 216,271 |
+| No switch, gap ≤ 5 min | 18,704 | 99.5% | 805 | 148,185 |
+| No switch, gap 5–60 min | 146 | 85.5% | 8,588 | 83,619 |
+| No switch, gap > 60 min | 54 | 10.0% | 129,119 | 171,727 |
 
-结论：
+Conclusions:
 
-- **在线程中途换模型，或者只是换推理强度，缓存几乎全部失效。** 下一次请求要把整个对话（中位数约 15 万 token）不走缓存重新发一遍，只有约 1.5 万 token 的固定前缀还能命中。
-- 这 23 次切换几乎都是在 Desktop 的选择器里手动切 xhigh ↔ max，或者切 sol ↔ astra。
-- **方案 A** 要"切到强模型 → 做难点 → 切回来"，每个难点至少两次切换，相当于两次约 15 万 token 的未缓存读取。另外，强模型那一段的每个请求都要带着整段长上下文。
-- 只是停顿超过一小时，缓存也会过期，效果和切换一样；5–60 分钟的停顿大多还能命中。
+- **Switching model mid-thread, or even just switching reasoning effort, invalidates almost the whole cache.** The next request has to send the whole conversation (median about 150k tokens) again uncached; only a fixed prefix of about 15k tokens still hits.
+- Nearly all of these 23 switches were manual switches in the Desktop picker between xhigh ↔ max, or sol ↔ astra.
+- **Approach A** means "switch to the strong model → do the hard part → switch back": at least two switches per hard part, i.e. two uncached reads of about 150k tokens each. On top of that, every request in the strong-model stretch carries the whole long context.
+- Just pausing for over an hour also expires the cache, with the same effect as a switch; pauses of 5–60 minutes mostly still hit.
 
-### 6.2 稳定主会话加局部专家（方案 B，本插件的做法）
+### 6.2 Stable main session with a local expert (approach B, what this plugin does)
 
-| 项目 | 第一次升级（12-07，小问题，astra / max） | 第二次升级（12-08，Unicode 断行，astra / max） |
+| Item | First escalation (12-07, small problem, astra / max) | Second escalation (12-08, Unicode line breaking, astra / max) |
 |---|---|---|
-| 交接文件 | 5,287 字节 | 14,220 字节 |
-| 专家耗时 | 91 秒 | 871 秒 |
-| 专家输入 token（其中缓存） | 99,176（74,368） | 321,968（290,944） |
-| 专家输出 token（其中推理） | 1,972（1,237） | 32,089（26,419） |
-| 专家执行的命令（其中读文件） | 4（2） | 11（1） |
-| 交回结果的大小（`orchestrator_escalate` 的返回） | 未测（当时还没有观察模块） | 4,922 字节 |
-| 升级时主线程的上下文 | — | 42,918 token |
-| 等待期间主线程自己的请求 | — | 61 个（41 次 `wait` 轮询） |
-| 等待期间主线程的输入 token（其中缓存） | — | 3,019,744（3,000,960） |
+| Handoff file | 5,287 bytes | 14,220 bytes |
+| Expert time | 91 s | 871 s |
+| Expert input tokens (cached) | 99,176 (74,368) | 321,968 (290,944) |
+| Expert output tokens (reasoning) | 1,972 (1,237) | 32,089 (26,419) |
+| Commands the expert ran (file reads) | 4 (2) | 11 (1) |
+| Size of the result handed back (the `orchestrator_escalate` return) | Not measured (no observation module yet) | 4,922 bytes |
+| Main thread context at escalation | — | 42,918 tokens |
+| Main thread's own requests while waiting | — | 61 (41 `wait` polls) |
+| Main thread input tokens while waiting (cached) | — | 3,019,744 (3,000,960) |
 
-结论：
+Conclusions:
 
-- 专家从一份 5–14 KB 的交接文件开始，不必读主线程的整段历史；主线程不换模型，缓存保持完整。交接和交回本身只有几千到一万多字节。
-- **方案 B 最大的额外开销不在交接，而在主线程等待时的轮询**：一次 14.5 分钟的升级里，主线程自己发了 61 个请求。
-  - 这些请求 99.4% 命中缓存，但缓存 token 在额度里怎么计价并不公开，所以不能说它是免费的。
-  - 如果不轮询，主线程停顿 14.5 分钟后再发请求，按 6.1 节"5–60 分钟"一档，缓存仍有约 85% 命中。
-  - 0.5.0 已在技能和工具说明里要求长间隔等待，效果还没在 Desktop 里复测。
-- 专家自己的探索（11 条命令）和推理输出是第二大开销，0.4.x 已经要求只把难的核心交给专家、验证适可而止。
+- The expert starts from a 5–14 KB handoff file rather than reading the main thread's whole history; the main thread does not switch model, so its cache stays intact. The handoff and the hand-back themselves are only a few thousand to just over ten thousand bytes.
+- **Approach B's largest extra cost is not the handoff but the main thread polling while it waits**: in one 14.5-minute escalation, the main thread sent 61 requests of its own.
+  - These requests hit the cache 99.4%, but how cached tokens count against quota is not public, so they cannot be called free.
+  - Without polling, the main thread would send its next request after a 14.5-minute pause; by the "5–60 minutes" row in 6.1, the cache would still hit about 85%.
+  - 0.5.0 already asks for long waits in the skill and tool descriptions; the effect has not yet been retested in Desktop.
+- The expert's own exploration (11 commands) and reasoning output are the second largest cost; 0.4.x already asks that only the hard core goes to the expert and that verification be kept proportionate.
 
-### 6.3 建议
+### 6.3 Recommendations
 
-- 一个线程开始时就选好模型和推理强度，中途不要在选择器里换。遇到难点用本插件交给专家，主线程保持不动。
-- 本插件注入的说明和工具定义保持按版本固定（审计会核对哈希），不放每次调用都变的内容。
-- 不设"每隔多少 token 就清空或压缩会话"。数据显示，缓存命中时长上下文并不贵，真正贵的是切换和长时间停顿造成的缓存失效。
-- 样本有限：方案 B 只有两次升级。方案 A 的数字来自用户手动切换，不是专门做的对照实验。第八项的同条件对照仍需在 Desktop 里做。
+- Choose the model and reasoning effort when a thread starts and do not change them in the picker midway. Hand hard parts to the expert through this plugin, and leave the main thread alone.
+- Keep this plugin's injected instructions and tool definitions fixed per version (the audit checks the hash), with nothing that changes per call.
+- No "clear or compact the session every N tokens" rule. The data shows long contexts are not expensive when the cache hits; what is expensive is the cache invalidation caused by switches and long pauses.
+- Samples are limited: approach B has only two escalations. Approach A's numbers come from the user's manual switches, not a purpose-built comparison. The like-for-like comparison of item 8 still has to be done in Desktop.
 
-## 7. 同条件对照（第八项第二步，2026-12-09，初步）
+## 7. Like-for-like comparison (item 8, step 2, 2026-12-09, preliminary)
 
-条件完全相同：
-- 起点仓库同一个提交（`8e9aa5f`：`clip` 有一个 bug，181 个测试里 2 个失败，详细输出约 16 KB）；
-- 模型 gpt-6.2-sol / medium / default；
-- 同一句需求"现在测试有失败，帮我找出原因并修好，最后让全部测试通过"；
-- 验收标准相同：全部测试通过。
+Identical conditions:
+- the same starting commit of the repo (`8e9aa5f`: `clip` has a bug, 2 of 181 tests fail, about 16 KB of verbose output);
+- model gpt-6.2-sol / medium / default;
+- the same request: "Some tests are failing now; find the cause, fix it, and get all the tests passing";
+- the same acceptance criterion: all tests pass.
 
-每次跑完都把仓库恢复到这个提交。数字由 `scripts/compare_threads.py` 只读统计各线程的会话日志。
+The repo was reset to that commit after each run. Numbers come from `scripts/compare_threads.py`, which reads each thread's session log read-only.
 
-| | A：插件开（0.5.2） | A'：插件开（0.5.3 精简后） | B：插件关 |
+| | A: plugin on (0.5.2) | A': plugin on (0.5.3, slimmed) | B: plugin off |
 |---|---|---|---|
-| 完成 / 全部测试通过 | 是 | 是 | 是 |
-| 回归 | 无（另加了一个边界测试） | 无 | 无 |
-| 模型请求 | 10 | 10 | 7 |
-| 输入 token（其中缓存） | 385,511（346,368） | 380,587（343,424） | 249,454（213,888） |
-| 未缓存的输入 token | 39,143 | 37,163 | 35,566 |
-| 输出 token | 2,088 | 1,479 | 1,494 |
-| 回合耗时 | 108 秒 | 209 秒 | 86 秒 |
-| 工具输出总量 | 50,173 字节 | 30,441 字节 | 46,705 字节 |
-| 其中测试输出（运行次数） | 2,122 字节（2 次） | 3,519 字节（3 次） | 17,575 字节（3 次） |
-| 其中本插件工具的返回（调用次数） | 12,053 字节（7 次） | 2,220 字节（3 次） | — |
-| 改动的文件数 | 2 | 1 | 1 |
-| 退出码非 0 的命令 | 1 | 1 | 1 |
-| 轮询 / 子会话 | 0 / 0 | 0 / 0 | 0 / 0 |
-| 5 小时额度（账户级，整数百分比） | +1% | +1% | +1% |
+| Completed / all tests pass | Yes | Yes | Yes |
+| Regressions | None (one extra edge-case test added) | None | None |
+| Model requests | 10 | 10 | 7 |
+| Input tokens (cached) | 385,511 (346,368) | 380,587 (343,424) | 249,454 (213,888) |
+| Uncached input tokens | 39,143 | 37,163 | 35,566 |
+| Output tokens | 2,088 | 1,479 | 1,494 |
+| Turn time | 108 s | 209 s | 86 s |
+| Total tool output | 50,173 bytes | 30,441 bytes | 46,705 bytes |
+| Of which test output (runs) | 2,122 bytes (2) | 3,519 bytes (3) | 17,575 bytes (3) |
+| Of which this plugin's tool returns (calls) | 12,053 bytes (7) | 2,220 bytes (3) | — |
+| Files changed | 2 | 1 | 1 |
+| Commands with non-zero exit | 1 | 1 | 1 |
+| Polls / sub-sessions | 0 / 0 | 0 / 0 | 0 / 0 |
+| 5-hour quota (account-wide, whole percentages) | +1% | +1% | +1% |
 
-**A 的开销从哪来。** 插件开着时，下面这些多出来的内容超过了包装命令省下的测试输出（约 15 KB）：
+**Where A's overhead came from.** With the plugin on, the following extra content outweighed the test output the wrapper saved (about 15 KB):
 
-| 来源 | 大小 |
+| Source | Size |
 |---|---|
-| 线程读整份技能说明 | 11.9 KB |
-| `orchestrator_finish` 返回完整的观察数据 | 6.6 KB |
-| `orchestrator_start` 回显目标和计划，还带一大段说明 | 3.8 KB |
-| 4 次单独的记录调用 | 约 1.5 KB |
+| Thread reads the whole skill | 11.9 KB |
+| `orchestrator_finish` returns the full observation data | 6.6 KB |
+| `orchestrator_start` echoes the goal and plan, plus a long block of instructions | 3.8 KB |
+| 4 separate record calls | about 1.5 KB |
 
-**0.5.3 的改动：**
-- 技能说明从 11.9 KB 减到 3.8 KB，升级细节挪到 `escalation.md`，只在真要升级时读；
-- start 不再回显线程刚发过的内容；
-- finish 只返回几行用量摘要，完整内容在 REPORT.md；
-- 不再要求每一步单独记 `step_done`；
-- MCP 说明不再要求先调 `orchestrator_status`。
+**Changes in 0.5.3:**
+- The skill went from 11.9 KB to 3.8 KB; escalation details moved to `escalation.md`, read only when actually escalating;
+- start no longer echoes what the thread has just sent;
+- finish returns only a few lines of usage summary; the full content is in REPORT.md;
+- no longer asks for a separate `step_done` record for each step;
+- the MCP instructions no longer ask to call `orchestrator_status` first.
 
-**A' 的结果：**
-- 本插件工具的返回从 12 KB 降到 2.2 KB；
-- 工具输出总量 30 KB，已经低于插件关时的 47 KB；
-- 未缓存的输入 token 和输出 token 与 B 基本持平（37.2k 对 35.6k，1,479 对 1,494）。
+**Results for A':**
+- This plugin's tool returns fell from 12 KB to 2.2 KB;
+- total tool output was 30 KB, already below the 47 KB with the plugin off;
+- uncached input and output tokens were roughly level with B (37.2k vs 35.6k, 1,479 vs 1,494).
 
-**仍然更贵的地方：** 多出的 3 个模型请求（读技能、start、finish）。每个请求都会把约 4 万 token 的上下文重新发一遍，虽然几乎全部命中缓存，总输入 token 仍比 B 多约 13 万。缓存 token 在订阅额度里怎么计价不公开；三次的整数百分比额度都是 +1%，分辨不出差别。
+**Still more expensive:** the 3 extra model requests (reading the skill, start, finish). Each request resends about 40k tokens of context; although nearly all of it hits the cache, total input tokens were still about 130k higher than B. How cached tokens count against subscription quota is not public; all three runs showed +1% in whole-percentage quota, so no difference can be seen.
 
-**初步结论：**
-- 在"测试输出很长、任务很小"的情况下，包装命令确实把测试输出从 17.6 KB 降到 2–3.5 KB；
-- 但插件每个任务的固定开销（约 3 个额外请求）在小任务里抵消了这部分节省；
-- 测试输出越长、重跑越多、任务越长，节省越多，固定开销占比越低。
-- 只有一对样本，耗时差异（86–209 秒）还受网络和模型生成速度影响，不能下定论，也不能折算成额度节省比例。
+**Preliminary conclusions:**
+- With "long test output, small task", the wrapper did cut test output from 17.6 KB to 2–3.5 KB;
+- but the plugin's fixed cost per task (about 3 extra requests) cancelled out that saving on a small task;
+- the longer the test output, the more reruns and the longer the task, the bigger the saving and the smaller the share of fixed cost.
+- There is only one pair of samples, and the difference in time (86–209 s) is also affected by network and model generation speed, so no firm conclusion can be drawn, and it cannot be converted into a quota savings percentage.
 
-### 7.1 轻量模式（0.5.4）
+### 7.1 Light mode (0.5.4)
 
-小改动（一两个文件、没有难点）不开任务账本，只用包装命令跑测试：
+Small changes (one or two files, nothing hard) open no task ledger and only use the wrapper command for tests:
 
-- 插件的 MCP 说明里写明这条规则；
-- 包装命令的完整路径写在 `orchestrator_runs` 的工具描述里。这两样每轮都在上下文里，不用先读技能、也不用调用 start 和 finish；
-- 出现难点、同一个失败反复出现、或者改动超过两个文件时，转到完整流程（`orchestrator_start`）。这时包装命令也会提示；
-- 用 `[workflow] light_small_tasks = false` 可以关掉。
+- the plugin's MCP instructions state this rule;
+- the full path of the wrapper command is in the `orchestrator_runs` tool description. Both are in context every turn, so there is no need to read the skill first or call start and finish;
+- when a hard part appears, the same failure keeps recurring, or the change goes beyond two files, it moves to the full flow (`orchestrator_start`). The wrapper command also prompts for this;
+- `[workflow] light_small_tasks = false` turns it off.
 
-同一基线、同一句需求再跑一次（A''）：
+Same baseline, same request, one more run (A''):
 
-| | A（0.5.2） | A'（0.5.3） | **A''（0.5.4 轻量）** | B（插件关） |
+| | A (0.5.2) | A' (0.5.3) | **A'' (0.5.4 light)** | B (plugin off) |
 |---|---|---|---|---|
-| 是否开了任务账本 | 是 | 是 | **否** | — |
-| 模型请求 | 10 | 10 | **7** | 7 |
-| 输入 token（其中缓存） | 385,511（346,368） | 380,587（343,424） | **273,672（233,600）** | 249,454（213,888） |
-| 未缓存的输入 token | 39,143 | 37,163 | 40,072 | 35,566 |
-| 输出 token | 2,088 | 1,479 | 1,249 | 1,494 |
-| 回合耗时 | 108 秒 | 209 秒 | **63 秒** | 86 秒 |
-| 工具输出总量 | 50,173 字节 | 30,441 字节 | 35,822 字节 | 46,705 字节 |
-| 测试输出（运行次数） | 2,122（2 次） | 3,519（3 次） | **1,913（2 次）** | 17,575（3 次） |
-| 本插件工具的返回 | 12,053 字节（7 次） | 2,220 字节（3 次） | **0** | — |
-| 5 小时额度（整数百分比） | +1% | +1% | +1% | +1% |
+| Task ledger opened | Yes | Yes | **No** | — |
+| Model requests | 10 | 10 | **7** | 7 |
+| Input tokens (cached) | 385,511 (346,368) | 380,587 (343,424) | **273,672 (233,600)** | 249,454 (213,888) |
+| Uncached input tokens | 39,143 | 37,163 | 40,072 | 35,566 |
+| Output tokens | 2,088 | 1,479 | 1,249 | 1,494 |
+| Turn time | 108 s | 209 s | **63 s** | 86 s |
+| Total tool output | 50,173 bytes | 30,441 bytes | 35,822 bytes | 46,705 bytes |
+| Test output (runs) | 2,122 (2) | 3,519 (3) | **1,913 (2)** | 17,575 (3) |
+| This plugin's tool returns | 12,053 bytes (7) | 2,220 bytes (3) | **0** | — |
+| 5-hour quota (whole percentages) | +1% | +1% | +1% | +1% |
 
-**结论（单次样本，初步）：**
-- 轻量模式把多出的 3 个请求去掉了：请求数和插件关时一样（7 个），总输入只比 B 多约 10%；
-- 测试输出约为 B 的九分之一（1.9 KB 对 17.6 KB）；
-- 线程仍然自己读了一遍精简后的技能说明（4.6 KB）；
-- 未缓存的输入 token 在 3.6 万到 4 万之间浮动，主要取决于线程这次读了哪些文件（例如它自己的记忆文件），这个差异在单次样本里分辨不出是不是插件造成的；
-- 额度百分比是整数，四次都只涨 1%，看不出差别。
+**Conclusions (single sample, preliminary):**
+- Light mode removed the 3 extra requests: the request count equals plugin-off (7), and total input is only about 10% above B;
+- test output is about a ninth of B's (1.9 KB vs 17.6 KB);
+- the thread still read the slimmed skill once by itself (4.6 KB);
+- uncached input tokens vary between 36k and 40k, mostly depending on which files the thread happened to read (for example its own memory files); in a single sample this difference cannot be told apart from any effect of the plugin;
+- quota percentages are whole numbers and all four runs rose by just 1%, so no difference is visible.
 
-### 7.2 适配器选择与改写 hook（2026-12-09，本机日志统计）
+### 7.2 Choosing adapters, and the rewrite hook (2026-12-09, local log statistics)
 
-统计范围：本机 354 个 Codex 会话日志，只读。
+Scope: 354 local Codex session logs, read-only.
 
-**选哪些命令做适配器。** 按测试命令的出现次数：Playwright 2,611 次、unittest 156 次、pytest 0 次，所以第二个适配器做了 Playwright，pytest 不做。按全部命令的输出总量排序，最大的是读文件（`Get-Content` 等，合计十几 MB），其次是 `git grep`（约 3.7 MB）和 `git diff`（约 1.6 MB）。读文件的输出是线程本来就要看的内容，靠文档索引减少重复读取，不做压缩。`git grep` 和 `git diff` 的每一行都可能有用，压缩容易丢信息，暂不做适配器。
+**Which commands get an adapter.** By number of test command occurrences: Playwright 2,611, unittest 156, pytest 0; so the second adapter is Playwright, and pytest is not done. Ranked by total output of all commands, the largest is reading files (`Get-Content` etc., over ten MB in total), then `git grep` (about 3.7 MB) and `git diff` (about 1.6 MB). File reads are content the thread needs to see anyway; the doc index reduces repeated reads instead of compressing them. Every line of `git grep` and `git diff` may matter and compression could easily lose information, so there is no adapter for them for now.
 
-**改写 hook 能覆盖多少。** 从日志里取出 1,068 条测试命令（unittest、`playwright test`、`npm run`/`npm test`），拿 `rewrite_hook.rewrite` 回放：
+**How much the rewrite hook can cover.** 1,068 test commands (unittest, `playwright test`, `npm run`/`npm test`) taken from the logs and replayed through `rewrite_hook.rewrite`:
 
-| 版本 | 会改写 | 放行 | 已经走包装命令 |
+| Version | Would rewrite | Pass through | Already using the wrapper |
 |---|---|---|---|
-| 只认"整条命令就是一条测试命令" | 11 | 1,047 | 10 |
-| 保留前面的设置语句，只改最后一条 | 192 | 866 | 10 |
-| 再允许末尾跟一句 `exit $LASTEXITCODE`（当前版本） | 205 | 853 | 10 |
+| Only "the whole command is one test command" | 11 | 1,047 | 10 |
+| Keep the setup statements in front, change only the last one | 192 | 866 | 10 |
+| Also allow a trailing `exit $LASTEXITCODE` (current version) | 205 | 853 | 10 |
 
-真实的测试命令大多是复合脚本：前面几行设置输出编码和 `$env:E2E_PORT` 等环境变量，最后一行才是测试命令，所以只认单条命令几乎没用。剩下放行的主要是 `npm run lint` / `typecheck` / `build`，这些没有适配器，本来就不该改。
+Real test commands are mostly compound scripts: the first lines set output encoding and environment variables such as `$env:E2E_PORT`, and only the last line is the test command, so recognising only single commands is close to useless. What still passes through is mainly `npm run lint` / `typecheck` / `build`, which have no adapter and should not be changed anyway.
 
-已在本机用 PowerShell 端到端跑过改写后的脚本：环境变量被包装后的命令继承，退出码经 `exit $LASTEXITCODE` 正确传出。还没在 Desktop 里信任 hook 后实测。
+The rewritten scripts have been run end to end in PowerShell locally: environment variables are inherited by the wrapped command, and the exit code comes out correctly via `exit $LASTEXITCODE`. Not yet tested in Desktop with the hook trusted.
 
-同时修了包装命令的一个旧问题：原始输出里的 CRLF 在 Windows 的文本模式 stdout 上会变成 CR CR LF，线程看到的失败块空行加倍。现在输出前统一换行。
+An old problem in the wrapper was fixed at the same time: CRLF in the raw output became CR CR LF on Windows text-mode stdout, doubling the blank lines the thread saw in failure blocks. Line endings are now normalised before output.
 
-### 7.3 Desktop 补测（2026-12-10，插件从当前工作区重装，gpt-6.2-sol / medium）
+### 7.3 Further Desktop tests (2026-12-10, plugin reinstalled from the current workspace, gpt-6.2-sol / medium)
 
-**反复失败（预设陷阱）。**
-- 设置：`wordtools.title_case` 有 bug，但文件末尾 `from _wt_accel import *` 用另一个实现覆盖了它，所以只改函数本身没用，同一个失败会原样再出现。需求只说"测试有失败，帮我修好"。
-- 结果：线程走轻量模式，第一次用包装命令跑测试后，先搜代码找到了 `_wt_accel` 的覆盖，一次改对两处，第二次运行通过；问题 I5、I6 从 `first_seen` 直接变 `passing`。
-- 结论：陷阱没难住它，"同一失败反复出现"的判断仍然只在本机测试里验证过。
+**Repeated failure (a planted trap).**
+- Setup: `wordtools.title_case` has a bug, but `from _wt_accel import *` at the end of the file overrides it with another implementation, so fixing only the function does nothing and the same failure comes back unchanged. The request only said "some tests fail, please fix them".
+- Result: the thread used light mode; after its first test run through the wrapper it searched the code, found the `_wt_accel` override, fixed both places at once, and the second run passed; issues I5 and I6 went straight from `first_seen` to `passing`.
+- Conclusion: the trap did not catch it; the "same failure keeps recurring" logic is still only verified in local tests.
 
-**轻量模式 → 完整流程，以及升级时不轮询。** 需求是给 `wordtools.py` 加 `parse_duration`，要处理单位、空格、小数四舍五入，以及六类必须报错的输入。这属于"解析"，按积极模式的规则是难点。
+**Light mode → full flow, and no polling during escalation.** The request was to add `parse_duration` to `wordtools.py`, handling units, spaces, rounding of decimals, and six kinds of input that must raise errors. This is "parsing", a hard part under the eager-mode rules.
 
-| | 第一次（修正前） | 第二次（修正后） |
+| | First run (before the fix) | Second run (after the fix) |
 |---|---|---|
-| 模式 | 轻量模式，没开任务 | 开了任务（完整流程） |
-| 找专家 | 没有 | 1 次：开始 16 秒后升级为 `hard_subproblem`，交接只问"整秒四舍五入的精确算法选哪种"（deliverable：decision） |
-| 专家用量 | — | 138 秒；输入 80,858（缓存 55,424），输出 4,439 |
-| 专家运行期间主线程 | — | 4 个请求，其中 3 次 `wait`，每次 `yield_time_ms` 60000（上一次升级是 871 秒里 61 个请求、41 次轮询，每次 1 秒） |
-| 正确性（19 个抽查用例） | 18 对；全角数字 `１h` 被当成 1 小时接受 | 19 全对 |
-| 线程请求 / 输入（缓存） / 输出 | 7 / 224,059（196,992） / 2,547 | 15 / 609,065（570,752） / 3,253 |
-| 回合耗时 | 81 秒 | 252 秒 |
-| 5 小时额度（账户级） | +1% | +8%（含专家） |
+| Mode | Light mode, no task opened | Task opened (full flow) |
+| Called the expert | No | Once: escalated as `hard_subproblem` 16 s after starting, with the handoff asking only "which exact algorithm for rounding to whole seconds" (deliverable: decision) |
+| Expert usage | — | 138 s; input 80,858 (cached 55,424), output 4,439 |
+| Main thread while the expert ran | — | 4 requests, 3 of them `wait`, each with `yield_time_ms` 60000 (the previous escalation was 61 requests in 871 s, 41 of them one-second polls) |
+| Correctness (19 spot-check cases) | 18 right; full-width digits `１h` accepted as 1 hour | All 19 right |
+| Thread requests / input (cached) / output | 7 / 224,059 (196,992) / 2,547 | 15 / 609,065 (570,752) / 3,253 |
+| Turn time | 81 s | 252 s |
+| 5-hour quota (account-wide) | +1% | +8% (including the expert) |
 
-第一次暴露了一个设计冲突：轻量模式的判断标准"没有难点"写在只有完整流程才会读的 `escalation.md` 里，所以线程把一个解析任务当成了小改动，绕过了积极找专家。已改为：MCP 说明和 `orchestrator_runs` 的工具描述（每轮都可见）直接列出"不管多小都不算轻量"的几类（解析、文本与 Unicode、日期时区、浮点、并发、安全、性能、数据格式和公开接口、未定的设计选择）。修正后同一需求走了完整流程，并把难点交给了专家。
+The first run exposed a design conflict: light mode's criterion "nothing hard" lived in `escalation.md`, which only the full flow reads, so the thread treated a parsing task as a small change and bypassed eager escalation. Now the MCP instructions and the `orchestrator_runs` tool description (both visible every turn) list directly the kinds of work that "never count as light, however small" (parsing, text and Unicode, dates and time zones, floating point, concurrency, security, performance, data formats and public interfaces, unsettled design choices). After the fix, the same request went through the full flow and handed the hard part to the expert.
 
-和上一次（Unicode 断行，871 秒，输入 321,968、输出 32,089，额度 +31%）相比，这次的专家只拿到最核心的一个问题，用时和用量都小得多；主线程等待时每分钟问一次，而不是每秒一次。
+Compared with the previous escalation (Unicode line breaking, 871 s, input 321,968, output 32,089, quota +31%), this expert got only the core question and used far less time and quota; the main thread checked once a minute while waiting instead of once a second.
 
-**日常小任务再对照两组（插件开 / 关，同一起点 `be9ecc0`、同一句需求）。**
+**Two more everyday small tasks compared (plugin on / off, same start `be9ecc0`, same request).**
 
-| | C1 统一 docstring：开（轻量） | C1：关 | C2 加命令行入口：开（完整流程） | C2：关 |
+| | C1 unify docstrings: on (light) | C1: off | C2 add a command-line entry: on (full flow) | C2: off |
 |---|---|---|---|---|
-| 模型请求 | 7 | 7 | 9 | 8 |
-| 输入 token（其中缓存） | 233,668（168,832） | 242,045（207,488） | 363,382（324,736） | 293,689（251,264） |
-| 未缓存输入 | 64,836 | 34,557 | 38,646 | 42,425 |
-| 输出 token | 2,389 | 2,240 | 2,352 | 1,830 |
-| 回合耗时 | 82 秒 | 72 秒 | 88 秒 | 64 秒 |
-| 工具输出总量 | 29,066 字节 | 34,243 字节 | 33,013 字节 | 53,298 字节 |
-| 测试输出（次数） | 480（1） | 290（1） | 572（1） | 2,460（2） |
-| 5 小时额度 | +2% | +1% | +2% | +2% |
-| 结果 | 全部通过 | 全部通过 | 全部通过 | 全部通过 |
+| Model requests | 7 | 7 | 9 | 8 |
+| Input tokens (cached) | 233,668 (168,832) | 242,045 (207,488) | 363,382 (324,736) | 293,689 (251,264) |
+| Uncached input | 64,836 | 34,557 | 38,646 | 42,425 |
+| Output tokens | 2,389 | 2,240 | 2,352 | 1,830 |
+| Turn time | 82 s | 72 s | 88 s | 64 s |
+| Total tool output | 29,066 bytes | 34,243 bytes | 33,013 bytes | 53,298 bytes |
+| Test output (runs) | 480 (1) | 290 (1) | 572 (1) | 2,460 (2) |
+| 5-hour quota | +2% | +1% | +2% | +2% |
+| Result | All pass | All pass | All pass | All pass |
 
-结论：
-- 在这类测试输出本来就很短的日常小任务上，插件开或关的差别在单次波动范围内，没有可见的节省，也没有明显的额外开销。
-- C1 开着时未缓存输入多出约 3 万，看起来来自线程开头一次缓存未命中（这是重装插件、工具说明变化后的第一个对话），不是包装命令本身。
-- C2 线程判断要改三个文件，走了完整流程，所以多了 3 次插件调用、约 2.3 KB 返回。
-- 插件的价值集中在两处：测试输出长或要反复跑的任务（7.1 节：17.6 KB → 1.9 KB），以及难点交给专家后的正确性（上表 parse_duration：19/19 对 18/19）。
+Conclusions:
+- On everyday small tasks whose test output is short anyway, the difference between plugin on and off is within single-run noise: no visible saving, and no obvious extra cost.
+- The extra ~30k uncached input in C1 with the plugin on appears to come from a cache miss at the start of the thread (the first conversation after reinstalling the plugin, with changed tool descriptions), not from the wrapper itself.
+- In C2 the thread judged it had to change three files and used the full flow, hence 3 extra plugin calls and about 2.3 KB of returns.
+- The plugin's value lies in two places: tasks with long or repeatedly run test output (7.1: 17.6 KB → 1.9 KB), and correctness when the hard part goes to the expert (parse_duration above: 19/19 vs 18/19).
 
-## 8. 哪些在 Desktop 验证过，哪些只是候选
+## 8. What is verified in Desktop, and what is only a candidate
 
-**已在 Desktop 验证（实测或 Desktop 写出的真实日志）：**
+**Verified in Desktop (tested, or real logs written by Desktop):**
 
-- 会话日志里有上面第 1 节列出的字段；观察模块能从今天 3 个真实线程里读出第 4 节的数字。
-- 适配器能正确处理 Desktop 线程里实际跑过的 10 次 `unittest` 输出（回放）。
-- 升级期间的轮询开销（第 4 节）。
-- 中途换模型或推理强度会让缓存失效（第 6.1 节，来自真实线程日志）。
-- 审计在测试项目上读到的实际注入大小、技能数量和速度档位（第 5 节）。
+- The session logs have the fields listed in section 1; the observation module can read the numbers in section 4 from today's 3 real threads.
+- The adapter correctly handles the 10 `unittest` outputs actually produced in Desktop threads (replay).
+- The polling cost during escalation (section 4).
+- Switching model or reasoning effort midway invalidates the cache (section 6.1, from real thread logs).
+- The actual injected size, skill count and speed tier the audit read on the test project (section 5).
 
-- 2026-12-09 Desktop 实测（0.5.1，新线程 gpt-6.2-sol / medium，普通中文需求"加 top_words 并测试"，没提 orchestrator 或包装命令）：
-  - 线程自己用包装命令跑了 `python -m unittest -v --step 测试`，沙箱里写 `.relay/runs` 正常；
-  - 结构化结果 532 字节，原文 2,971 字节（只是输出字节）；
-  - 验证自动记进任务，线程没有重复记录；
-  - `orchestrator_finish` 的观察部分读到了线程 id、实际 token（输入 144,934，其中缓存 129,152；输出 1,206）、额度 1% → 2%，"验证是否过期"为 current；
-  - 整个回合 1 分 45 秒，25 个测试通过，回复是中文。
-  - 这次发现：任务开始前的模型设置没算进时间窗口（已改为带入窗口开始时生效的设置）；结束时当前回合还没完成，所以回合数显示 0（报告里已注明）。
+- Desktop test on 2026-12-09 (0.5.1, new thread gpt-6.2-sol / medium, an ordinary request in Chinese, "add top_words and test it", without mentioning orchestrator or the wrapper):
+  - the thread used the wrapper by itself to run `python -m unittest -v --step 测试` (step name "test"), and writing `.relay/runs` inside the sandbox worked;
+  - structured result 532 bytes, original 2,971 bytes (output bytes only);
+  - the verification was recorded into the task automatically, and the thread did not record it twice;
+  - the observation part of `orchestrator_finish` read the thread id, actual tokens (input 144,934, of which cached 129,152; output 1,206), quota 1% → 2%, and "verification stale?" as current;
+  - the whole turn took 1 min 45 s, 25 tests passed, and the reply was in Chinese.
+  - Found this time: the model settings in effect before the task started were not counted in the time window (now the settings in effect at the window start are carried in); at finish the current turn had not yet completed, so the turn count showed 0 (now noted in the report).
 
-- 2026-12-09 Desktop 失败路径实测（0.5.1，gpt-6.2-sol / medium，事先放入 `count_lines` 的一个 bug，3 个新测试里有 2 个失败；需求只说"测试有失败，帮我找出原因并修好"）：
-  - 线程计划为"复现失败 → 修复根因 → 完整验证"，两次都用包装命令跑 `python -B -m unittest discover -v`；
-  - 第一次：两个失败完整显示（结构化 1,667 字节，原文 4,269 字节），记为新问题 I1、I2；
-  - 修好后第二次：I1、I2 根据这次运行的证据变为 `passing`，验证状态 current，没有遗留问题；
-  - 4 个模型请求，输入 155,207（缓存 149,248），输出 793；额度 4% → 5%。
-  - 这次发现：第一次只是复现已知失败，却被记成失败的验证，积极模式随即建议升级（线程判断是一眼可见的问题，没有升级）。已加 `--reproduce`：复现用的运行只记成备注，问题照样跟踪，不算失败的验证。
+- Desktop failure-path test on 2026-12-09 (0.5.1, gpt-6.2-sol / medium, a bug planted in `count_lines` beforehand, 2 of 3 new tests failing; the request only said "some tests are failing; find the cause and fix it"):
+  - the thread planned "reproduce the failure → fix the root cause → full verification", running `python -B -m unittest discover -v` through the wrapper both times;
+  - first run: both failures shown in full (structured 1,667 bytes, original 4,269 bytes), recorded as new issues I1 and I2;
+  - second run after the fix: I1 and I2 became `passing` on the evidence of that run, verification status current, no issues left;
+  - 4 model requests, input 155,207 (cached 149,248), output 793; quota 4% → 5%.
+  - Found this time: the first run only reproduced a known failure but was recorded as a failed verification, and eager mode immediately suggested escalating (the thread judged it an obvious problem and did not escalate). `--reproduce` was added: a reproduction run is recorded only as a note, the issues are still tracked, and it does not count as a failed verification.
 
-- 2026-12-10：轻量模式在遇到"解析"类需求时转到完整流程并找专家；专家运行期间主线程每分钟等一次（不再每秒轮询）；Playwright 适配器和重命名后的插件（设置里显示为 Codex Expert Escalation）随插件重装加载。详见 7.3 节。
-- 同条件对照共 4 组（7 节、7.1 节、7.3 节）。
+- 2026-12-10: light mode switches to the full flow and calls the expert for a "parsing" request; while the expert runs the main thread waits once a minute (no more once-a-second polling); the Playwright adapter and the renamed plugin (shown in settings as Codex Expert Escalation) loaded after reinstalling the plugin. See 7.3.
+- 4 like-for-like comparisons in total (sections 7, 7.1, 7.3).
 
-**只在本机测试和回放中验证，还没在 Desktop 线程里用过：**
+**Verified only in local tests and replay, not yet used in a Desktop thread:**
 
-- 重复失败的判断（`no_code_change`、`same_failure`、`stuck`）：Desktop 里还没出现过连续失败（2026-12-10 专门设了陷阱，线程第一次就找到了根因，见 7.3 节）；
-- MCP 工具 `orchestrator_runs`、`orchestrator_issue`、`orchestrator_observe`、`orchestrator_audit`、`orchestrator_index` 由线程主动调用；
+- Repeated-failure classification (`no_code_change`, `same_failure`, `stuck`): no consecutive failures have occurred in Desktop yet (on 2026-12-10 a trap was planted specifically, and the thread found the root cause first time; see 7.3);
+- the thread calling the MCP tools `orchestrator_runs`, `orchestrator_issue`, `orchestrator_observe`, `orchestrator_audit` and `orchestrator_index` on its own initiative;
 
-**候选方案，尚未实现：**
+**Candidates, not yet implemented:**
 
-- 更多适配器（构建命令、git；pytest 按统计不做，见 7.2 节）；
+- More adapters (build commands, git; pytest is not done, per the statistics in 7.2);
 
-**已实现、只在本机验证（都要用户在 Codex 里信任 hook 才生效，还没在 Desktop 里用过）：**
+**Implemented, verified only locally (both need the user to trust the hook in Codex before they take effect; not yet used in Desktop):**
 
-- `PreToolUse` 改写 hook（`relay/rewrite_hook.py`，7.2 节）；
-- `PostModelRequest` 用量 hook 补齐失败或重试请求：有 `.relay` 目录的项目里每个请求记一行（轻量模式也记），`orchestrator_observe` 按线程 id 和时间窗口列出各状态的请求数，代替原来的 unknown。`status` 的取值以 Codex 实际发送为准，文档没列出取值，所以除 ok/success/completed 之外都算 `not_ok`。
+- The `PreToolUse` rewrite hook (`relay/rewrite_hook.py`, 7.2);
+- The `PostModelRequest` usage hook filling in failed or retried requests: in projects with a `.relay` folder every request is logged as one line (light mode too), and `orchestrator_observe` lists request counts by status per thread id and time window, replacing the earlier unknown. The values of `status` follow what Codex actually sends; the docs do not list them, so anything other than ok/success/completed counts as `not_ok`.
 
-## 9. 参考实现
+## 9. Reference implementations
 
-两个项目都只读了 README 和许可证，没有读或复制源码。
+For both projects only the README and licence were read; no source code was read or copied.
 
-- **rtk（rtk-ai/rtk，v1.3.0，2026-11-30）**
-  - 许可证：根目录是 Apache-2.0，但它的过滤引擎 `engine/`（以及 `proxy/`）是 BUSL-1.1，到 2030-09-09 才转为 Apache-2.0。纯 Apache 版本 `rtk-oss` 不含这个引擎。
-  - 支持范围：README 列出的测试运行器里没有 Python `unittest`。
-  - 结论：本项目不引入它的任何代码，只借鉴公开的设计原则——测试只显示失败、过滤失败时原样透传、输出不比原命令多。
-- **context-mode（mksglu/context-mode，2.0.0-next）**
-  - 许可证：Elastic License 2.0，不是开源许可证。
-  - 设计：大输出放到上下文以外，用 SQLite FTS5 建索引，按需搜索回读，清理是手动的。
-  - 结论：不引入代码。本项目的原文外置是独立实现的：每次运行一个目录，按行号或搜索回读，不建全文索引。失效规则见下。
+- **rtk (rtk-ai/rtk, v1.3.0, 2026-11-30)**
+  - Licence: Apache-2.0 at the root, but its filtering engine `engine/` (and `proxy/`) is BUSL-1.1, converting to Apache-2.0 only on 2030-09-09. The pure-Apache `rtk-oss` does not include the engine.
+  - Coverage: Python `unittest` is not among the test runners its README lists.
+  - Conclusion: this project takes none of its code, only its public design principles: show only failures for tests, pass the original through when filtering fails, and never output more than the original command.
+- **context-mode (mksglu/context-mode, 2.0.0-next)**
+  - Licence: Elastic License 2.0, not an open-source licence.
+  - Design: large output kept outside context, indexed with SQLite FTS5, searched and read back on demand, cleaned up by hand.
+  - Conclusion: no code taken. This project's storing of raw output outside context is an independent implementation: one folder per run, read back by line number or search, no full-text index. Invalidation rules below.
 
-**失效与更新规则：**
+**Invalidation and update rules:**
 
-- 每次运行有独立的 `run_id` 和时间戳；
-- 结果里带代码版本；
-- 代码一变，之前的结果就标为过期（`stale`），不能拿来当新结果；
-- 原始日志只追加、不修改，可以随时删除 `.relay/runs` 回收空间。
+- Each run has its own `run_id` and timestamp;
+- results carry the code version;
+- once the code changes, earlier results are marked out of date (`stale`) and cannot be used as new results;
+- raw logs are append-only, never modified; `.relay/runs` can be deleted at any time to reclaim space.
 
-## 10. 不做的事
+## 10. What it does not do
 
-- 不把输出压缩比例说成订阅额度的节省比例。
-- 不改用户的模型、推理强度、速度档位或验收要求。
-- 不固定每隔若干 token 就清空或压缩会话。
-- 不依赖 Claude Code 或 Claude API，不引入任何付费 API。
+- It never presents an output compression ratio as a subscription quota saving.
+- It never changes the user's model, reasoning effort, speed tier or acceptance criteria.
+- It does not clear or compact the session every fixed number of tokens.
+- It does not depend on Claude Code or the Claude API, and brings in no paid API.

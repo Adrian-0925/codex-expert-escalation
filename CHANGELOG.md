@@ -1,0 +1,126 @@
+# Changelog
+
+All notable changes to Codex Expert Escalation (formerly Codex Orchestrator, and before that Codex Relay).
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/) (pre-1.0, so minor versions may change behaviour).
+
+Only v0.6.0 is a tagged GitHub release; earlier versions exist as commits on `main`.
+Numbers quoted below are from small samples in Codex Desktop (see [docs/quota-optimisation.md](docs/quota-optimisation.md)) and are not a quota-saving percentage.
+
+## [Unreleased]
+
+### Added
+- GitHub Actions workflow running the offline test suite on Windows with Python 3.11 and 3.13 on every push and pull request.
+- English README, docs and HANDOFF. The Chinese originals are kept as `README.zh-CN.md`, `HANDOFF.zh-CN.md` and `docs/zh-CN/`.
+- This changelog.
+
+### Changed
+- `README.md` is now the English README.
+- HANDOFF reorganised: current names and repository address, and section 11 split into "done" and "not done yet".
+
+## [0.6.0] - 2026-12-10
+
+### Changed
+- Public name **Codex Expert Escalation** (was Codex Orchestrator): plugin display name and descriptions, README intro, control panel, shortcuts and config header say plainly what it does. Internal ids are unchanged (`orchestrator@codex-orchestrator`, `$orchestrator`, `orchestrator_*` tools, `relay/` package, `.relay/` folder), so existing installs keep working.
+- GitHub repository renamed from `codex-relay` to `codex-expert-escalation` (the old address redirects); plugin manifest and README point at the new address.
+
+### Fixed
+- Light mode no longer bypasses eager escalation. The list of work that is never "small" (parsing, text/Unicode, dates/time zones, floating point, concurrency, security, performance, data formats/public APIs, unsettled design choices) is now in the always-visible MCP instructions and the `orchestrator_runs` tool description, not only in `escalation.md`, which light mode never reads.
+
+### Added (unversioned commit after 0.5.4, released in 0.6.0)
+- Playwright Test adapter (`relay/playwright_adapter.py`) for `playwright test` or an npm/pnpm/yarn script that runs it: failure blocks and summary kept whole, passing/progress lines reduced to counts, repeated worker warnings folded.
+- Optional `PreToolUse` rewrite hook (`hooks_tool.py add rewrite`): test commands the thread types itself run through the wrapper; setup statements before them are kept as they are, compound forms are left alone.
+- The optional usage hook logs every request in projects with a `.relay` folder (light mode included) and rotates at 5 MB; `orchestrator_observe` counts requests by status instead of reporting failed/retried ones as unknown.
+- `hooks_tool.py` manages the usage and rewrite hooks separately (`add|remove usage|rewrite|all`).
+- Control panel: switches for light mode, eager escalation and tool auto-approve, and the last task's usage summary.
+- Raw run logs are pruned (newest 50 or 14 days kept, never the active task's; `[workflow] run_log_keep_runs` / `run_log_keep_days`).
+- The audit reports the size of Codex's own memory files and how much recent threads read them.
+
+### Fixed (same commit)
+- The run wrapper's "not confirmed" advice names only issues that failed in the previous run of the same command, once each.
+- CRLF in raw output no longer becomes CR CR LF on Windows stdout (doubled blank lines in failure blocks).
+- `codex_cli` closes the app-server process when the handshake fails.
+- npm/npx are resolved to their `.cmd` files on Windows.
+
+## [0.5.4] - 2026-12-09
+
+### Added
+- Light mode (`[workflow] light_small_tasks`, on by default): small changes (1–2 files, nothing hard) skip the task ledger and only run tests through the wrapper, whose command is in the `orchestrator_runs` tool description. The thread switches to `orchestrator_start` when a hard part appears, a failure repeats or the change grows. Measured: 7 model requests (same as plugin off), test output 1.9 KB vs 17.6 KB.
+- `scripts/compare_threads.py` for like-for-like comparisons of Desktop threads.
+
+### Changed (0.5.3, folded into this release)
+- Plugin overhead cut after a plugin-on vs plugin-off comparison showed it outweighed the test-output saving: skill from 11.9 KB to 3.8 KB (escalation details moved to `skill/orchestrator/escalation.md`, read only before escalating); `orchestrator_start` no longer echoes goal and plan; `orchestrator_finish` returns short usage lines (full detail stays in `REPORT.md`); no per-step `step_done` records; MCP instructions no longer ask for `orchestrator_status` first.
+
+### Fixed
+- The unittest adapter parses failure headers followed by a docstring line (they were passed through raw).
+
+## [0.5.2] - 2026-12-09
+
+### Added
+- `--reproduce` for the run wrapper: a run that only reproduces a known failure is recorded as a note, not a failed verification (it had triggered the eager escalation advice). Issues are still tracked.
+
+### Fixed
+- Observation carries the model, effort and speed tier in force when the task window opens (they were logged just before it and showed as empty), and notes that the turn finishing a task is not counted yet.
+
+## [0.5.1] - 2026-12-08
+
+### Added
+- `orchestrator_audit` (`python -m relay.audit`): read-only check of what Codex sends every turn — speed tier, AGENTS files and size limits, measured injection, skill description totals, duplicates, possibly conflicting rules, stale paths and tool names, and this plugin's own size and hash.
+- `orchestrator_index`: heading → line-range map of the project's Markdown docs, re-checked by SHA-1 on every lookup.
+- `scripts/routing_cost.py`: cache hit after a mid-thread model/effort switch (median 10.4%) vs no switch (99.5%), and per-escalation costs.
+- Skill: read docs by section; keep model and effort fixed within a thread.
+
+## [0.5.0] - 2026-12-08
+
+First version of the quota-optimisation layer. Models, efforts and acceptance criteria are left exactly as the user chose them.
+
+### Added
+- Observation (`orchestrator_observe`, and a section in the `orchestrator_finish` report): read-only summary of the thread's local Codex session log, with bytes, estimated tokens, actual tokens and account quota percentage kept separate; repeated commands and reads, `wait` polls, sub-sessions, expert runs, and what the executor spent while each expert ran.
+- Run wrapper (`orchestrator_run.py`) with a Python `unittest` adapter: the command runs in full, the raw log is kept per run under `.relay/runs/`, every failure and error block is shown whole and other output verbatim; only passing-test lines and progress dots are dropped. Unknown or unparsable output passes through unchanged.
+- `orchestrator_runs` (list/search/expand raw logs) and `orchestrator_issue`.
+- Issue records with stable ids that tell apart reruns without a code change, the same failure after a change, a new strategy and new evidence; `stuck` after a threshold; success is never marked automatically.
+- `orchestrator_finish`: stale-verification check and open issues.
+- `scripts/replay_check.py`.
+
+### Changed
+- Skill and tool text ask the thread to wait with long intervals during an escalation (measured: 61 polling requests during one 14-minute expert run).
+
+## [0.4.0] - 2026-12-08
+
+### Added
+- No downgrade escalation: the thread's real model and effort are read from the tool call's `x-codex-turn-metadata` (fallback: read-only `thread/read`), and an escalation is skipped with `skipped_not_stronger` when the expert is not stronger. `roles.model_order` ranks models.
+- `expert.escalation_mode`, default `eager`: hand only the hard core to the expert before trying it, escalate on the first real failed check; `balanced` keeps the old try-first behaviour.
+- On by default: while the plugin is on, tasks that change code use orchestrator mode without typing `$orchestrator`.
+- Optional auto-approve for the plugin's own MCP tools (`python -m relay.settings auto-approve on`).
+
+### Changed
+- Default expert: gpt-6.2-astra / max.
+
+## [0.3.0] - 2026-12-07
+
+### Changed
+- Renamed from Codex Relay to Codex Orchestrator: plugin `orchestrator@codex-orchestrator`, skill `$orchestrator`, MCP server `orchestrator` with `orchestrator_*` tools, agent `orchestrator_expert`, entry files, icon, panel and shortcuts; settings at `~/.codex/orchestrator/orchestrator.toml`. The `relay/` package, `.relay/` records and `RELAY_*` environment variables are unchanged.
+- `install.ps1` migrates a 0.2.0 install (old plugin, marketplace, direct registration, shortcuts, agent and settings); old setting values are translated when read.
+
+## [0.2.0] - 2026-12-07
+
+### Added
+- Packaged as a Codex plugin: the repository root is the plugin and a one-plugin marketplace (`codex-relay`), giving an on/off switch under Settings → Plugins that takes effect immediately.
+- `install.ps1` installs through `codex app-server` (`marketplace/add`, `plugin/install`) and migrates the older direct registration (`-Direct` keeps it); `uninstall.ps1` uses `plugin/uninstall` and `marketplace/remove`.
+- Control panel: on/off switch, expert model choice, and a helper that reopens Codex after you quit it.
+
+### Changed
+- Settings moved to `~/.codex/relay/relay.toml` so plugin updates keep them.
+- The expert's `codex exec` disables the plugin with `-c plugins.relay@codex-relay.enabled=false`.
+
+## [0.1.0] - 2026-12-07
+
+### Added
+- Relay MCP server (stdio, standard library only): `relay_start`, `relay_record`, `relay_escalate`, `relay_handback`, `relay_status`, `relay_finish`.
+- Two configurable roles (executor, expert); escalation on the 2nd failed verification of a step; budgets, record and time limits with `stop_and_report`.
+- Structured 8-section handoff file plus the current diff; expert run through `codex exec` with model and effort fixed by arguments, structured output schema, and no recursion; optional native sub-agent backend.
+- State saved atomically under `.relay/` and resumable; append-only ledger; final report with expert tokens and subscription limit percentages.
+- `$relay` skill, `relay_expert` agent, install/uninstall scripts, demo task, offline tests with a stand-in codex.
+- MIT licence and non-affiliation notice. Passed minimal acceptance in Codex Desktop (one manually triggered escalation; see [docs/acceptance-baseline.md](docs/acceptance-baseline.md)).
+
+[Unreleased]: https://github.com/Adrian-0925/codex-expert-escalation/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Adrian-0925/codex-expert-escalation/releases/tag/v0.6.0

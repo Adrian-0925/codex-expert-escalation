@@ -1,70 +1,72 @@
-# Antigravity Orchestrator 调研记录（仅公开来源）
+# Antigravity Orchestrator research notes (public sources only)
 
-调研日期：2026-12-07。本文件只引用公开文档、公开仓库和许可证明确的源码；引用均为转述，不复制原文。
+> [中文](zh-CN/research-antigravity.md). Written when the project was called Codex Relay; `relay.toml`, `relay_record` and so on are now `orchestrator.toml` and `orchestrator_*`.
 
-## 证据等级
+Researched on: 2026-12-07. This file cites only public documentation, public repositories, and source code under an explicit licence; all citations are paraphrased, not copied.
 
-| 标记 | 含义 |
+## Evidence levels
+
+| Tag | Meaning |
 |---|---|
-| 【文档】 | 官方公开文档 |
-| 【源码】 | 公开源码（注明 commit 与路径） |
-| 【发行说明】 | 公开仓库中的 CHANGELOG（仅作事实引用） |
-| 【实测】 | 本机实际运行得到 |
-| 【推断】 | 根据上面材料做出的推断，未经运行验证 |
-| 【未验证】 | 假设，尚无证据 |
+| [Docs] | Official public documentation |
+| [Source] | Public source code (commit and path given) |
+| [Release notes] | A CHANGELOG in a public repository (cited for facts only) |
+| [Measured] | Obtained by actually running it locally |
+| [Inference] | Inferred from the material above, not verified by running |
+| [Unverified] | An assumption with no evidence yet |
 
-## 来源
+## Sources
 
-| 编号 | 来源 | 版本 / 时间 | 许可与使用方式 |
+| Id | Source | Version / date | Licence and use |
 |---|---|---|---|
-| D1 | https://antigravity.google/docs/models/（"Choose a model"，含 Orchestrator 小节） | 2026-12-07 读取 | 官方文档，转述引用 |
-| D2 | https://antigravity.google/docs/cli/headless/ | 2026-12-07 读取 | 官方文档，转述引用 |
-| S1 | github.com/google-antigravity/antigravity-sdk-python | commit `97c5c53d`（2026-11-18），SDK 0.1.24 | Apache-2.0，只阅读，不复制代码 |
-| C1 | github.com/google-antigravity/antigravity-cli `CHANGELOG.md` | commit `c639628e`（2026-12-05） | 仓库未附许可证，只引用事实，不复制文字 |
+| D1 | https://antigravity.google/docs/models/ ("Choose a model", including the Orchestrator section) | Read 2026-12-07 | Official docs, paraphrased |
+| D2 | https://antigravity.google/docs/cli/headless/ | Read 2026-12-07 | Official docs, paraphrased |
+| S1 | github.com/google-antigravity/antigravity-sdk-python | commit `97c5c53d` (2026-11-18), SDK 0.1.24 | Apache-2.0; read only, no code copied |
+| C1 | github.com/google-antigravity/antigravity-cli `CHANGELOG.md` | commit `c639628e` (2026-12-05) | No licence in the repository; facts cited only, no text copied |
 
-**范围说明。** 我们还对公开 wheel 中的编译二进制做过一次有边界的静态字符串检查。它附带的 Apache-2.0 声明是否覆盖从中提取的文字，目前无法确认，所以那部分结果**没有放进本仓库**，也没有用于实现：本项目的设计只依据下列公开材料。
+**Scope note.** We also did one bounded static string check of the compiled binary in the public wheel. Whether its accompanying Apache-2.0 notice covers text extracted from it cannot currently be confirmed, so those results are **not in this repository** and were not used for the implementation: this project's design rests only on the public material below.
 
-## 已确认的公开事实
+## Confirmed public facts
 
-1. **两个角色，一个会话。** Orchestrator 在一个会话里配对两个模型：规划模型负责探索代码库、写计划、审查进度；执行模型负责搜索、改文件、跑构建和测试。【文档 D1】
-2. **不是前置路由器。** 文档说明它不会先给提示词分类再选模型，而是两个模型在同一任务里来回交接控制权，交接发生在一次回复内部。【文档 D1】
-3. **每条用户消息都从只读规划开始。** 规划模型消除歧义，写出具体实施计划，计划里包含"出现什么情况应重新规划"的条件。对简单问题直接回答；对已经谈妥步骤的小追问，很快给出简短计划。【文档 D1】
-4. **重新规划的触发条件**（文档列出的）：某个验证步骤失败两次、遇到与预期不符的接口、出现计划没定下来的设计选择。此时控制权交回规划模型，由它查看会话状态并修补计划。【文档 D1】
-5. **进度审查。** 执行模型向规划模型报告进度，规划模型据此收尾、继续剩余步骤或更新计划。【文档 D1】
-6. **同模型退化。** 两个角色选同一模型、同一思考档位时，直接单模型运行，不做交接。CLI 发行说明 1.5.17 进一步说明：同一模型族的不同思考档位仍然走两阶段的 plan-and-execute。【文档 D1，发行说明 C1】
-7. **配置面。** 桌面端在设置里分别指定规划模型和执行模型；CLI 1.5.14 起在 `/model` 中分别选 Planner / Executor 及各自思考档位，并保存到 `settings.json` 的 `orchestrator` 项；1.5.15 起两者默认档位为 high。【文档 D1，发行说明 C1】
-8. **CLI 1.5.10** 为企业账号加入 Orchestrator：由一个模型规划，再把计划的执行交给另一个模型。1.5.22 修复了在 Orchestrator（发行说明称 "plan-and-execute"）会话中调用 `run_workflow` 的问题，说明该模式在 CLI 本地会话中运行。【发行说明 C1】
-9. **结构化输出（headless）。** `--output-format json|stream-json`；stream-json 事件有 `init`、`step_update`、`result`；`result` 含 `usage`（input / output / thinking / cache_read / total tokens）；派生子 agent 的步骤带 `subagent_info`。文档**没有**给出每一步由哪个模型产生的字段，也没说明 Orchestrator 的交接在事件流中如何体现。【文档 D2】
-10. **SDK 与运行时的关系。** Python SDK 本身不含 planner / orchestrator 逻辑（全仓库检索 `orchestrat|planner|replan|handoff` 无相关实现），会话由 SDK 通过 protobuf 驱动一个随 wheel 分发的已编译 `localharness` 二进制完成（`google/antigravity/connections/local/local_connection.py` 中的 `_get_default_binary_path_external`）。【源码 S1】
-11. **通用预算与停止原因（SDK 层，非 Orchestrator 专属）。** `localharness.proto` 定义了 `BudgetConfig`（`max_model_calls`、`max_tool_calls`、输入/输出/总 token 上限、作用域）、`TrajectoryStateUpdate.StopReason`（各类超限、`QUOTA_EXHAUSTED`）、`SubagentsConfig.max_nesting_depth`（默认 1）、`CustomAgent.model`（每个自定义 agent 可单独指定模型）。【源码 S1】这些是 SDK 通用机制，**不能**据此认定 Orchestrator 使用了它们。【推断】
+1. **Two roles, one session.** Orchestrator pairs two models in one session: a planning model explores the codebase, writes the plan and reviews progress; an execution model searches, edits files, and runs builds and tests. [Docs D1]
+2. **Not an up-front router.** The docs say it does not classify the prompt first and then pick a model; instead the two models hand control back and forth within the same task, and the handoffs happen inside a single reply. [Docs D1]
+3. **Every user message starts with read-only planning.** The planning model resolves ambiguity and writes a concrete implementation plan, including conditions under which to re-plan. Simple questions are answered directly; small follow-ups to steps already agreed get a short plan quickly. [Docs D1]
+4. **Re-planning triggers** (as listed in the docs): a verification step fails twice, an interface does not behave as expected, or a design choice comes up that the plan did not settle. Control then returns to the planning model, which looks at the session state and patches the plan. [Docs D1]
+5. **Progress review.** The execution model reports progress to the planning model, which then wraps up, continues with the remaining steps, or updates the plan. [Docs D1]
+6. **Same-model fallback.** If both roles use the same model and the same thinking level, it runs as a single model with no handoffs. CLI release notes 1.5.17 add that different thinking levels of the same model family still use the two-phase plan-and-execute. [Docs D1, Release notes C1]
+7. **Configuration.** The desktop app sets the planning and execution models separately in settings; from CLI 1.5.14, `/model` selects the Planner and Executor and each one's thinking level, saved under `orchestrator` in `settings.json`; from 1.5.15 both default to high. [Docs D1, Release notes C1]
+8. **CLI 1.5.10** added Orchestrator for enterprise accounts: one model plans, then hands execution of the plan to another model. 1.5.22 fixed calling `run_workflow` in an Orchestrator session (which the release notes call "plan-and-execute"), showing the mode runs in local CLI sessions. [Release notes C1]
+9. **Structured output (headless).** `--output-format json|stream-json`; stream-json events include `init`, `step_update` and `result`; `result` contains `usage` (input / output / thinking / cache_read / total tokens); steps that spawn sub-agents carry `subagent_info`. The docs give **no** field saying which model produced each step, and do not say how Orchestrator handoffs appear in the event stream. [Docs D2]
+10. **The SDK and the runtime.** The Python SDK itself contains no planner / orchestrator logic (a search of the whole repository for `orchestrat|planner|replan|handoff` finds no such implementation); the SDK drives sessions over protobuf through a compiled `localharness` binary shipped in the wheel (`_get_default_binary_path_external` in `google/antigravity/connections/local/local_connection.py`). [Source S1]
+11. **Generic budgets and stop reasons (SDK level, not specific to Orchestrator).** `localharness.proto` defines `BudgetConfig` (`max_model_calls`, `max_tool_calls`, input/output/total token limits, scope), `TrajectoryStateUpdate.StopReason` (various limits exceeded, `QUOTA_EXHAUSTED`), `SubagentsConfig.max_nesting_depth` (default 1) and `CustomAgent.model` (each custom agent can have its own model). [Source S1] These are generic SDK mechanisms; it **cannot** be concluded from them that Orchestrator uses them. [Inference]
 
-## 对 8 个问题的回答
+## Answers to the 8 questions
 
-| # | 问题 | 结论 | 证据 |
+| # | Question | Conclusion | Evidence |
 |---|---|---|---|
-| 1 | 控制逻辑在本地吗 | CLI 本地会话中运行 plan-and-execute；SDK 源码不含该逻辑，在编译运行时里。具体实现未公开。 | 发行说明 C1；源码 S1；实现细节【未验证】 |
-| 2 | 规划产出的结构 | 具体实施计划 + 重新规划条件；小任务短计划，问题直接回答。具体格式未公开。 | 文档 D1 |
-| 3 | 执行模型拿到完整历史还是筛选上下文 | 公开资料说两者在同一会话、规划模型"查看会话状态"，指向共享会话历史；是否另有筛选未公开。 | 文档 D1；【推断】 |
-| 4 | 谁决定交回旗舰 | 文档只列触发条件（验证失败两次等）并称交接自动发生；是模型主动请求还是程序规则，未公开。 | 文档 D1；机制【未验证】 |
-| 5 | 交接时如何保存成果、失败证据、未解决问题 | 未公开。同一会话意味着历史本身即记录。 | 【推断】 |
-| 6 | 旗舰完成什么后交回 | 写出（修补后的）计划后交给执行模型；审查后收尾、继续或改计划。 | 文档 D1 |
-| 7 | 重试上限 / 预算 / 终止 / 单模型退化 | 只公开了"验证失败两次"；同模型同档位直接单模型。无公开的阶段预算或升级次数上限。 | 文档 D1、发行说明 C1 |
-| 8 | 哪些可迁移 | 见下节 | — |
+| 1 | Is the control logic local? | Plan-and-execute runs in local CLI sessions; the SDK source does not contain the logic, which is in the compiled runtime. The implementation is not public. | Release notes C1; Source S1; details [Unverified] |
+| 2 | What does planning produce? | A concrete implementation plan plus re-planning conditions; short plans for small tasks, direct answers for questions. The exact format is not public. | Docs D1 |
+| 3 | Does the executor get the full history or filtered context? | Public material says both are in the same session and the planner "looks at the session state", pointing to a shared session history; whether there is additional filtering is not public. | Docs D1; [Inference] |
+| 4 | Who decides to hand back to the flagship? | The docs only list triggers (two failed verifications etc.) and say handoffs happen automatically; whether the model asks or a program rule decides is not public. | Docs D1; mechanism [Unverified] |
+| 5 | How are results, failure evidence and open issues kept at handoff? | Not public. Being one session means the history itself is the record. | [Inference] |
+| 6 | When does the flagship hand back? | After writing the (patched) plan it hands to the execution model; after review it wraps up, continues, or changes the plan. | Docs D1 |
+| 7 | Retry limits / budgets / termination / single-model fallback | Only "fail verification twice" is public; same model and level runs as a single model. No public phase budgets or escalation limits. | Docs D1, Release notes C1 |
+| 8 | What can be carried over? | See the next section | — |
 
-**停止深挖的理由。** 剩下的未知项（触发机制的内部实现、审查节奏的具体数值、内部提示词）即使弄清，也改变不了 Codex 侧的技术选择：Codex Desktop 没有可替换主线程模型的扩展点，我们只能在"子任务交给另一个模型"这一层实现，而这一层所需的行为规则，公开资料已经足够定义。
+**Why we stopped digging.** The remaining unknowns (the internals of the trigger mechanism, exact review cadence, internal prompts) would not change the choice on the Codex side even if known: Codex Desktop has no extension point for replacing the main thread's model, so we can only work at the level of "hand a sub-task to another model", and the behaviour rules needed at that level are already well defined by the public material.
 
-## 迁移到 Codex 的映射
+## Mapping to Codex
 
-| Antigravity 机制 | 能否迁移 | Codex Relay 中的对应 |
+| Antigravity mechanism | Carried over? | Counterpart in Codex Relay |
 |---|---|---|
-| 两个角色可分别配置模型与档位 | 能 | `relay.toml` 的 `[roles]`：`executor_model` / `expert_model` 及各自 effort |
-| 强模型每条消息先规划，弱模型执行 | **有意改变** | 用户的目标是常规工作留在次旗舰、旗舰只处理难点，所以默认由执行模型（Desktop 主线程）直接干活，旗舰按需介入。若需要"先规划"，可在开始时以 `design_decision` 升级一次，让专家给出 `decision`。 |
-| 计划附"何时重新规划"的条件 | 能 | 专家结果的 `handback.replan_if`；执行模型遇到这些迹象就再次升级而不是自行发挥 |
-| 验证失败两次即交回 | 能 | `relay_record` 按步骤计数，第 2 次失败返回 `action: escalate`（`max_failed_verifications_per_step`，默认 2） |
-| 意外接口 / 未定设计 → 交回 | 能（靠指令） | `relay_escalate` 的 `wrong_assumption` / `design_decision` 原因，由 skill 规定使用时机 |
-| 执行方报告进度、规划方审查 | 部分 | 升级时由服务端把已记录的命令、结果、diff 汇总进交接文件；没有定时强制审查（见限制） |
-| 同模型同档位 → 单模型 | 能 | 两个角色映射到同一模型和档位时，`relay_escalate` 返回 `single_model`，不启动专家 |
-| 共享完整会话历史 | **不迁移** | Codex 子线程若完整分叉历史就会继承父模型、不能换模型（见 codex-integration.md），且成本高。改为结构化交接文件（8 节）+ 当前 diff，专家看到的是筛选后的上下文 |
-| 交接在同一回复内自动发生 | 部分 | exec 后端：一次 MCP 工具调用内完成"交出 → 专家 → 交回"，主线程不需要用户介入 |
-| 平台额度/BYOK 计费 | 不迁移 | 依赖 Google 账户体系；本项目沿用 ChatGPT 订阅登录 |
-| 依赖 Gemini/Claude 具体模型 | 不迁移 | 只保留角色名，模型名由配置给出 |
+| The two roles configure model and effort separately | Yes | `[roles]` in `relay.toml`: `executor_model` / `expert_model` and each one's effort |
+| The strong model plans every message, the weaker one executes | **Changed on purpose** | The user's goal is to keep routine work on the second-tier model and use the flagship only for hard parts, so by default the executor (the Desktop main thread) does the work and the flagship steps in on demand. For "plan first", escalate once at the start with `design_decision` and let the expert return a `decision`. |
+| The plan carries "when to re-plan" conditions | Yes | `handback.replan_if` in the expert's result; when the executor sees those signs it escalates again rather than improvising |
+| Hand back after two failed verifications | Yes | `relay_record` counts per step; the 2nd failure returns `action: escalate` (`max_failed_verifications_per_step`, default 2) |
+| Unexpected interface / unsettled design → hand back | Yes (via instructions) | The `wrong_assumption` / `design_decision` reasons of `relay_escalate`, with the skill saying when to use them |
+| Executor reports progress, planner reviews | Partly | On escalation the server collects the recorded commands, results and diff into the handoff file; there is no forced review on a schedule (see limitations) |
+| Same model and level → single model | Yes | When both roles map to the same model and effort, `relay_escalate` returns `single_model` and starts no expert |
+| Shared full session history | **Not carried over** | A Codex sub-thread that forks the full history inherits the parent's model and cannot switch (see codex-integration.md), and it is expensive. Instead: a structured handoff file (8 sections) + the current diff, so the expert sees filtered context |
+| Handoff happens automatically within one reply | Partly | exec backend: "hand off → expert → hand back" completes within a single MCP tool call, with no user involvement in the main thread |
+| Platform quota / BYOK billing | Not carried over | Depends on Google's account system; this project keeps the ChatGPT subscription sign-in |
+| Dependence on specific Gemini/Claude models | Not carried over | Only the role names are kept; model names come from configuration |

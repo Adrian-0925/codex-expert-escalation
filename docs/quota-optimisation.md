@@ -433,6 +433,34 @@ Same baselines and the same request wording as in 7.4, plugin on.
 - **No escalation for a simple reproducible bug:** see the flaky check above; the one-line fix was made by the thread.
 - **Native expert and the wrapper:** the handoff now names the wrapper (with the installed 0.6.1 cache path). In a `decision` run the native expert (gpt-6.2-astra / max) read the handoff and answered without running anything: 2 requests, input 56,568 (cached 34,304), output 1,512, 54 s, and no test output, against 15 KB of raw test output in 7.4. A `patch` run, where the expert must run tests, was started to see the wrapper in use, but the 5-hour quota ran out after the expert's edit and before its verification; that task was closed as `abandoned` and the test repo reset. The same `patch` run was then repeated on a Pro account (same plugin and settings): the native expert (gpt-6.2-astra / max, `parent_thread_id` = the main thread) wrote `roman_to_int` and ran `python -X utf8 "<plugin>\orchestrator_run.py" -- python -B -m unittest discover -v`, without `--step` as instructed. That run's raw log is 15,269 bytes; the expert was shown 480 bytes (185 tests passed), against the 15 KB it read when running the suite directly in 7.4. The run was not recorded in the executor's task (its meta has no step; the task's only verification is the thread's own). Expert: 5 requests, input 161,629 (cached 126,592), output 2,874, 82 s. Main thread: 12 requests, 195 s; 188 tests pass. So all four 0.6.1 changes are confirmed in Desktop.
 
+### 7.6 Headless plugin on / off on a fresh task (2026-12-10, 0.6.1, `scripts/bench_exec.py`)
+
+The comparisons above reuse the `clip` task, which Codex's memory already knew. This round uses a task Codex had never seen, run headless so every run starts the same way:
+
+- fixture `examples/bench-shipping` (postage by weight and basket totals): 408 tests, 15 failing from two ordinary bugs (a bracket limit that should be inclusive, free postage checked before the discount instead of after), 42 KB of `python -m unittest -v` output; nothing in a hard area, so no expert is expected;
+- each run copies the fixture into a fresh git repo and runs `codex exec --json --ephemeral` (gpt-6.2-sol / medium, `workspace-write`, the same prompt: fix the failing tests without changing them); `--ephemeral` keeps runs out of the session history, so later runs cannot recall earlier ones;
+- "off" only adds `-c plugins.orchestrator@codex-orchestrator.enabled=false`; conditions alternated (on, off, off, on, off, on); a seventh run was cut off by an interrupted session and is not counted;
+- numbers are from the `codex exec` event stream (tokens as Codex reports them per turn, command output bytes), and the result is checked by rerunning the suite.
+
+| Median (each run) | Plugin on | Plugin off |
+|---|---|---|
+| Fixed, all tests pass, tests untouched | 3/3 | 3/3 |
+| Input tokens | 192,521 (177,860, 192,521, 229,950) | 198,338 (191,971, 224,490, 198,338) |
+| Uncached input tokens | 27,913 (25,284, 27,913, 29,374) | 31,715 (31,715, 32,618, 24,002) |
+| Output tokens | 790 (690, 791, 790) | 689 (620, 835, 689) |
+| Shell commands | 8 (8, 8, 9) | 8 (8, 10, 8) |
+| All command output | 15,055 bytes (15,055, 12,367, 15,207) | 49,746 bytes (49,527, 49,746, 50,157) |
+| Test runs / test output | 2 / 7,641 bytes (all through the wrapper) | 3 / 42,105 bytes (each run first tried `pytest`, which is not installed, then ran `unittest -v` and a quiet rerun) |
+| Orchestrator tool calls | 0 (light mode every time) | — |
+| Wall time | 66 s (66, 66, 86) | 76 s (71, 76, 78) |
+
+- **Bytes: a clear, stable saving.** The wrapper cut test output by about 82% and all command output by about 70% in every run.
+- **Tokens: within noise.** Median uncached input was 12% lower and total input 3% lower with the plugin on, but the ranges overlap (one plugin-off run had the lowest uncached input of all six). Output tokens were slightly higher with the plugin on. With three runs per condition this is not a savings figure.
+- **Why bytes and tokens differ so much:** the 42 KB of verbose test output is read once and then served from the prompt cache on later requests, and the thread's own reads, edits and replies are the same either way. The saving grows with longer output and more reruns; on a task like this one it is small.
+- **Cost:** the six runs together moved the weekly window of the account used (whole percentages, account-wide) by about one point.
+
+To repeat or extend: `python -X utf8 scripts/bench_exec.py --runs-dir <folder> --conditions on,off --repeat N`; `--summary` prints the table from the saved event streams.
+
 ## 8. What is verified in Desktop, and what is only a candidate
 
 **Verified in Desktop (tested, or real logs written by Desktop):**

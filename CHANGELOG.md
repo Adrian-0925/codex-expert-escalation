@@ -8,6 +8,14 @@ Numbers quoted below are from small samples in Codex Desktop (see [docs/quota-op
 
 ## [Unreleased]
 
+### Added
+- `scripts/bench_exec.py` and the fixture `examples/bench-shipping`: plugin on vs off on a fresh task through `codex exec --ephemeral`, with tokens, command output and the result recorded per run. First results in docs/quota-optimisation.md 7.6.
+- README: a cheaper expert setup (the everyday model at a higher effort, with a per-task cap).
+- `tests/test_meta.py` fails when a test class overrides a `unittest.TestCase` member; `tests/test_bench.py` covers the benchmark parser.
+
+### Changed
+- The native expert agent file in the repository now defaults to `max`, matching the built-in default (the install script already wrote the configured effort).
+
 ## [0.6.1] - 2026-12-10
 
 ### Added

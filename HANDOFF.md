@@ -118,7 +118,7 @@ Tested in Desktop on 2026-12-10 (second round, [docs/quota-optimisation.md](docs
 
 Still open:
 
-1. A savings figure: there are still only one or two samples per condition, and Codex's memory of earlier runs of the benchmark task affects every comparison. A fresh benchmark task (and, when quota allows, the same task run all second-tier / with the plugin / all flagship) would give cleaner numbers.
+1. A savings figure: on a fresh task run headless 3 times per condition ([docs/quota-optimisation.md](docs/quota-optimisation.md) 7.6, `scripts/bench_exec.py`), the wrapper cut test output by about 82% every time, but token differences stayed within run-to-run noise (median uncached input -12%, ranges overlapping). A task with longer output and more reruns, or more runs per condition, would be needed for a token figure.
 2. The `same_failure` classification has not occurred in Desktop.
 3. More adapters (pytest, Jest/Vitest, build commands, git); local log statistics so far favoured Playwright and unittest only.
 6. Windows only: install scripts are PowerShell and codex.exe discovery assumes Windows.

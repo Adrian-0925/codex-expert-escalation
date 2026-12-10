@@ -160,6 +160,20 @@ python -m relay.settings auto-approve on
 
 不升级时返回 `skipped_not_stronger`，不启动专家，也不占预算；`orchestrator_start` 的回复里 `expert_check` 会提前说明。
 
+**省钱的专家配置。** 专家不一定要用旗舰模型。如果平时大多是简单任务、偶尔才有难点，又嫌旗舰太贵，可以让专家用同一个日常模型、只调高思考强度，并限制单个任务最多花多少：
+
+```toml
+[roles]
+expert_model = "gpt-6.2-sol"          # 和线程同一个模型……
+expert_reasoning_effort = "xhigh"     # ……但想得更深（线程用 medium）
+
+[budget]
+max_escalations_per_task = 1          # 每个任务最多调用一次专家
+expert_timeout_sec = 600              # 专家最多跑 10 分钟
+```
+
+在控制面板里选模型和强度再点保存，效果一样。受"不往下升级"规则约束，只有专家比线程强时才会调用：专家设为 sol / xhigh 时，sol / medium 或 high 的线程会升级，sol / xhigh 或 max 的线程不会。
+
 ## 记录与用量
 
 每个任务在项目的 `.relay/tasks/<task_id>/` 下：`state.json`（完整状态）、`handoffs/E*-handoff.md`（交接文件）、

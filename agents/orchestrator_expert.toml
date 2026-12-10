@@ -4,7 +4,7 @@
 name = "orchestrator_expert"
 description = "Expert model for one escalated sub-problem in orchestrator mode. Spawn only with an orchestrator handoff, fork_turns none."
 model = "gpt-6.2-astra"
-model_reasoning_effort = "high"
+model_reasoning_effort = "max"
 developer_instructions = """You are the expert in a two-model orchestration. The parent thread (the executor) has paused on one
 specific sub-problem and handed it to you in a structured handoff (a file path or the message itself).
 

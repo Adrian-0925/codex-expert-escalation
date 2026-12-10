@@ -159,6 +159,20 @@ Switching to `balanced` restores "try first, escalate after two failures". In ei
 
 When it does not escalate it returns `skipped_not_stronger`, starts no expert and uses no budget; `expert_check` in the `orchestrator_start` reply says so up front.
 
+**A cheaper expert.** The expert does not have to be the flagship model. If your tasks are mostly easy and the flagship is too expensive for the occasional hard part, use the same everyday model at a higher effort as the expert, and cap how much one task can spend:
+
+```toml
+[roles]
+expert_model = "gpt-6.2-sol"          # same model as the thread...
+expert_reasoning_effort = "xhigh"     # ...but thinking harder (the thread runs at medium)
+
+[budget]
+max_escalations_per_task = 1          # at most one expert run per task
+expert_timeout_sec = 600              # stop the expert after 10 minutes
+```
+
+The same can be picked in the control panel (model and effort, then Save). Because of the no-downgrade rule, the expert only runs when it is stronger than the thread: with the expert on sol / xhigh, a thread on sol / medium or high escalates, and a thread on sol / xhigh or max does not.
+
 ## Records and usage
 
 Each task lives in the project's `.relay/tasks/<task_id>/`: `state.json` (full state), `handoffs/E*-handoff.md` (handoff files), `experts/E*-events.jsonl` (the expert's event stream) and `REPORT.md` (the final report); `.relay/ledger.jsonl` is an append-only audit log. `.relay/` carries its own `.gitignore`, so none of it ends up in your project's commits.

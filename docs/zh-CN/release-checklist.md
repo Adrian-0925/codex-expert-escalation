@@ -1,6 +1,6 @@
 # 公开发布前清单
 
-> 中文原文（2026-12-10）。英文版 [release-checklist.md](../release-checklist.md) 是主版本，之后的更新以英文版为准。
+> 本文译自英文版 [release-checklist.md](../release-checklist.md)，已同步至 2026-12-10。如有出入，以英文版为准。
 
 ## 1. 第三方内容清单
 
@@ -8,15 +8,15 @@
 |---|---|---|---|---|
 | 第三方代码 | — | 无 | — | 运行时只用 Python 标准库；没有复制、改写或打包任何第三方代码 |
 | 第三方依赖 | — | 无 | — | 无 `requirements`；测试也只用标准库 `unittest` |
-| Antigravity 公开文档 | docs/research-antigravity.md | antigravity.google/docs | Google 网站条款 | 只做转述与链接，无整段引用 |
+| Antigravity 公开文档 | [docs/research-antigravity.md](research-antigravity.md) | antigravity.google/docs | Google 网站条款 | 只做转述与链接，无整段引用 |
 | Antigravity Python SDK | 同上（引用路径与符号名） | github.com/google-antigravity/antigravity-sdk-python @97c5c53d | Apache-2.0 | 只阅读，未复制代码；仅提及文件路径与 proto 字段名 |
 | Antigravity CLI CHANGELOG | 同上 | github.com/google-antigravity/antigravity-cli @c639628e | **仓库未附许可证** | 只引用版本号与事实，不复制原文 |
-| Codex 文档 | docs/codex-integration.md | learn.chatgpt.com/docs | OpenAI 网站条款 | 转述与链接 |
-| Codex 行为事实 | docs/codex-integration.md | 本机 `codex debug prompt-input`、`--help`、`mcp list` 输出 | Codex CLI 为 Apache-2.0；输出中的提示文字属 OpenAI | 只陈述事实，不收录提示原文 |
+| Codex 文档 | [docs/codex-integration.md](codex-integration.md) | learn.chatgpt.com/docs | OpenAI 网站条款 | 转述与链接 |
+| Codex 行为事实 | [docs/codex-integration.md](codex-integration.md) | 本机 `codex debug prompt-input`、`--help`、`mcp list` 输出 | Codex CLI 为 Apache-2.0；输出中的提示文字属 OpenAI | 只陈述事实，不收录提示原文 |
 | 模型名称（gpt-6.2-sol 等） | 配置示例、文档 | 本机模型目录 | 商标/名称，非代码 | 作为可替换的配置值出现 |
 | Codex 插件清单格式（字段名与目录约定） | .codex-plugin/plugin.json、.agents/plugins/marketplace.json、.mcp.json | 参照本机已装插件的清单字段：text-to-cad（github.com/earthtojake/text-to-cad，MIT）和 Codex 自带插件源；以及 `codex app-server generate-json-schema` 生成的接口 schema | 字段名属格式约定，不是受保护的表达 | 只沿用字段名和结构，所有取值（描述、提示、颜色等）为本项目自写；未复制对方的文件、图标或文案 |
 | 插件图标 | assets/orchestrator.svg | 本项目自绘 | MIT（随本项目） | — |
-| rtk（rtk-ai/rtk）v1.3.0 | docs/quota-optimisation.md（只有设计对比） | github.com/rtk-ai/rtk | 根目录 Apache-2.0；`engine/`（以及 README 所称 `proxy/`）为 BUSL-1.1 | 只读 README 与许可证，未读、未复制任何源码；输出适配器按 Python `unittest` 的文档格式独立实现。借鉴的只是公开的设计原则（只看失败、解析失败就透传原文、不比原输出长） |
+| rtk（rtk-ai/rtk）v1.3.0 | [docs/quota-optimisation.md](quota-optimisation.md)（只有设计对比） | github.com/rtk-ai/rtk | 根目录 Apache-2.0；`engine/`（以及 README 所称 `proxy/`）为 BUSL-1.1 | 只读 README 与许可证，未读、未复制任何源码；输出适配器按 Python `unittest` 的文档格式独立实现。借鉴的只是公开的设计原则（只看失败、解析失败就透传原文、不比原输出长） |
 | context-mode（mksglu/context-mode）2.0.0-next | 同上 | github.com/mksglu/context-mode | Elastic License 2.0（非开源许可证） | 只读 README 与许可证，未读、未复制源码；原文外置与按需回读为本项目独立实现（按行号读取、子串/正则搜索，无 SQLite/FTS） |
 | Codex 会话日志字段名（token_usage_record、thread_settings_applied 等） | relay/observe.py | 本机 Codex Desktop 写出的会话日志（只读） | 格式约定 | 只读取字段名与数值，不复制日志内容；账号与用户 ID 不读取进报告 |
 | Python `unittest` 输出格式 | relay/unittest_adapter.py | CPython 文档与标准库实际输出 | PSF（只依据格式，不含其代码） | 正则按格式自写 |
@@ -61,6 +61,8 @@
 2. **OpenAI / Google 名称与模型名。** 只作描述性使用；README 未使用其商标作为项目名或标识，并已声明无关联。
 3. **测试用演示任务**（examples/demo-task）为本项目原创。
 
+自 2026-12-10 起，主 README 和文档使用英文。原中文文档保存在 [README.zh-CN.md](../../README.zh-CN.md)、[HANDOFF.zh-CN.md](../../HANDOFF.zh-CN.md) 和 [docs/zh-CN/](./)。发布历史见 [CHANGELOG.md](../../CHANGELOG.md)。
+
 ## 5. 发布前检查命令
 
 ```powershell
@@ -69,4 +71,4 @@ git -C D:\Orchestrator log --format="%an <%ae>" | Sort-Object -Unique
 python -m unittest discover -s D:\Orchestrator\tests
 ```
 
-第一条应无输出；第二条确认提交身份是你想公开的那个。
+第一条应无输出；第二条确认提交身份是你想公开的那个。每次推送时，GitHub Actions 也会运行测试（`.github/workflows/tests.yml`）。

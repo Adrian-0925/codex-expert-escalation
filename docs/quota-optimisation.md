@@ -299,7 +299,7 @@ Same baseline, same request, one more run (A''):
 
 Scope: 354 local Codex session logs, read-only.
 
-**Which commands get an adapter.** By number of test command occurrences: Playwright 2,611, unittest 156, pytest 0; so the second adapter is Playwright, and pytest is not done. Ranked by total output of all commands, the largest is reading files (`Get-Content` etc., over ten MB in total), then `git grep` (about 3.7 MB) and `git diff` (about 1.6 MB). File reads are content the thread needs to see anyway; the doc index reduces repeated reads instead of compressing them. Every line of `git grep` and `git diff` may matter and compression could easily lose information, so there is no adapter for them for now.
+**Which commands get an adapter.** By number of test command occurrences: Playwright 2,611, unittest 156, pytest 0; so the second adapter is Playwright. (pytest was added later, in 0.6.2, and Jest/Vitest after it.) Ranked by total output of all commands, the largest is reading files (`Get-Content` etc., over ten MB in total), then `git grep` (about 3.7 MB) and `git diff` (about 1.6 MB). File reads are content the thread needs to see anyway; the doc index reduces repeated reads instead of compressing them. Every line of `git grep` and `git diff` may matter and compression could easily lose information, so there is no adapter for them for now.
 
 **How much the rewrite hook can cover.** 1,068 test commands (unittest, `playwright test`, `npm run`/`npm test`) taken from the logs and replayed through `rewrite_hook.rewrite`:
 
@@ -461,6 +461,26 @@ The comparisons above reuse the `clip` task, which Codex's memory already knew. 
 
 To repeat or extend: `python -X utf8 scripts/bench_exec.py --runs-dir <folder> --conditions on,off --repeat N`; `--summary` prints the table from the saved event streams.
 
+### 7.7 The same with long output (2026-12-10, 0.6.2, `examples/bench-shipping-large`)
+
+7.6 left open whether longer output would show a token difference. `examples/bench-shipping-large` is the same task with denser test parameters: 1,901 tests, 19 failing from the same two bugs, 161 KB of `python -m unittest -v` output. Same method as 7.6 (gpt-6.2-sol / medium, `codex exec --ephemeral`, conditions alternated off, on), 3 runs each.
+
+| Median (each run) | Plugin on | Plugin off |
+|---|---|---|
+| Fixed, all tests pass, tests untouched | 3/3 | 3/3 |
+| Input tokens | 229,143 (198,935, 229,143, 235,963) | 192,977 (184,296, 202,956, 192,977) |
+| Uncached input tokens | 30,359 (30,231, 30,359, 55,995) | 33,996 (35,432, 33,996, 30,929) |
+| Output tokens | 863 (724, 925, 863) | 803 (886, 803, 765) |
+| All command output | 16,774 bytes | 170,410 bytes |
+| Test runs / test output | 2 / 9,306 bytes (through the wrapper) | 3 / 161,150 bytes |
+| Wall time | 114 s | 124 s |
+
+- **Plugin off read four times more output in bytes than in 7.6, yet its input tokens did not grow** (median 192,977 here against 198,338 in 7.6). 161 KB is roughly 40,000 tokens; had the model seen it, every later request in the turn would have carried it (cached or not). The likely explanation is that Codex shortens long command output before the model sees it, so the raw size of test output is not what the model pays for.
+- **So on tasks like these the wrapper does not save tokens.** With the plugin on, total input was higher (median +19%) and uncached input slightly lower (−11%), within the spread of the runs.
+- **What the wrapper does do** is decide what survives: every failure block is shown in full and passing lines are counted, rather than Codex keeping an arbitrary head and tail of the output. Here the thread fixed both bugs either way; a suite whose failures sit in the middle of long output is where that difference would matter, and it is not measured.
+
+Conclusion for item 1 of the open list: across 12 headless runs on two output sizes, no token saving could be shown; the benefits that remain are the structured failure view, repeat detection and the expert.
+
 ## 8. What is verified in Desktop, and what is only a candidate
 
 **Verified in Desktop (tested, or real logs written by Desktop):**
@@ -504,7 +524,7 @@ To repeat or extend: `python -X utf8 scripts/bench_exec.py --runs-dir <folder> -
 
 **Candidates, not yet implemented:**
 
-- More adapters (build commands, git; pytest is not done, per the statistics in 7.2);
+- More adapters (git; build-command output is almost all errors, so there is little to fold);
 
 **Implemented and tested once in Desktop (both need the user to trust the hook in Codex before they take effect):**
 

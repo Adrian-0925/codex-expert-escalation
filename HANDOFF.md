@@ -120,7 +120,7 @@ Tested in Desktop on 2026-12-10 (second round, [docs/quota-optimisation.md](docs
 
 Still open:
 
-1. A savings figure: on a fresh task run headless 3 times per condition ([docs/quota-optimisation.md](docs/quota-optimisation.md) 7.6, `scripts/bench_exec.py`), the wrapper cut test output by about 82% every time, but token differences stayed within run-to-run noise (median uncached input -12%, ranges overlapping). A task with longer output and more reruns, or more runs per condition, would be needed for a token figure.
+1. A savings figure: measured headless on two output sizes, 3 runs per condition each ([docs/quota-optimisation.md](docs/quota-optimisation.md) 7.6 and 7.7). The wrapper cut test output by 82% (42 KB) and 94% (161 KB), but no token saving could be shown: Codex appears to shorten long command output before the model sees it, so plugin-off runs did not pay for the full output either. Left open only in case a different kind of task (failures buried mid-output, many reruns) shows a difference.
 2. The `same_failure` classification has not occurred in Desktop.
 3. More adapters: Jest/Vitest and build commands (unittest, pytest and Playwright are done); local log statistics show few runs of these.
 4. Windows only: install scripts are PowerShell and codex.exe discovery assumes Windows.

@@ -264,6 +264,8 @@ class LightModeTests(WorkspaceBase):
         desc = next(t["description"] for t in mcp_server.tool_list() if t["name"] == "orchestrator_runs")
         self.assertIn(str(tools.RUN_WRAPPER), desc)
         self.assertIn("switch to orchestrator_start", desc)
+        self.assertIn("never light, however small", desc)
+        self.assertIn("parsing", mcp_server.build_instructions(True))
 
     def test_repeated_failure_without_a_task_points_to_full_mode(self):
         self.wrap(PY, "-m", "unittest", "-v")

@@ -1,4 +1,4 @@
-# Codex Orchestrator configuration. Copy to %USERPROFILE%/.codex/orchestrator/orchestrator.toml or to
+# Codex Expert Escalation (orchestrator plugin) configuration. Copy to %USERPROFILE%/.codex/orchestrator/orchestrator.toml or to
 # <project>/.relay/relay.toml for a per-project override. RELAY_CONFIG=<path> wins over both.
 # Check model names and efforts against your own account first:
 #   codex debug models     (or the Desktop model picker)

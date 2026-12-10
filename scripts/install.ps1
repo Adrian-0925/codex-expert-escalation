@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Installs Codex Orchestrator for Codex (Desktop and CLI share %USERPROFILE%\.codex\config.toml).
+  Installs Codex Expert Escalation (formerly Codex Orchestrator) for Codex (Desktop and CLI share
+  %USERPROFILE%\.codex\config.toml).
 
   Default: as a Codex plugin.
   - Backs up config.toml.
@@ -20,7 +21,8 @@
   - Creates the settings file %USERPROFILE%\.codex\orchestrator\orchestrator.toml if missing
     (from an older relay.toml if there is one, else from the example).
   - With -WithNativeAgent, also copies agents\orchestrator_expert.toml to %USERPROFILE%\.codex\agents\.
-  - Creates "Codex Orchestrator" shortcuts (Start menu and desktop) for the control panel;
+  - Creates "Codex Expert Escalation" shortcuts (Start menu and desktop) for the control panel,
+    removing ones under the earlier names;
     -NoShortcut skips.
 
   Versions up to 0.2.0 were called "relay". Their registrations (plugin relay@codex-relay,
@@ -198,12 +200,14 @@ if ($DryRun) { Write-Host "[dry-run] would create $CodexHome\orchestrator\orches
   }
 }
 
-# 6. control panel shortcuts (switch + expert model); the relay-era ones are removed
+# 6. control panel shortcuts (switch + expert model); ones under earlier names are removed
 $LinkDirs = @([Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("Desktop"))
 foreach ($d in $LinkDirs) {
-  $old = Join-Path $d "Codex Relay.lnk"
-  if (Test-Path $old) {
-    if ($DryRun) { Write-Host "[dry-run] would remove $old" } else { Remove-Item $old -Force; Write-Host "Removed old shortcut $old" }
+  foreach ($oldName in @("Codex Relay.lnk", "Codex Orchestrator.lnk")) {
+    $old = Join-Path $d $oldName
+    if (Test-Path $old) {
+      if ($DryRun) { Write-Host "[dry-run] would remove $old" } else { Remove-Item $old -Force; Write-Host "Removed old shortcut $old" }
+    }
   }
 }
 if (-not $NoShortcut) {
@@ -211,13 +215,13 @@ if (-not $NoShortcut) {
   if (-not (Test-Path $Pythonw)) { $Pythonw = $Python }
   $Panel = Join-Path $Repo "orchestrator_panel.pyw"
   foreach ($d in $LinkDirs) {
-    $lnk = Join-Path $d "Codex Orchestrator.lnk"
+    $lnk = Join-Path $d "Codex Expert Escalation.lnk"
     if ($DryRun) { Write-Host "[dry-run] would create shortcut $lnk"; continue }
     $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
     $sc.TargetPath = $Pythonw
     $sc.Arguments = '"' + $Panel + '"'
     $sc.WorkingDirectory = $Repo
-    $sc.Description = "Codex Orchestrator switch and expert model"
+    $sc.Description = "Codex Expert Escalation: on/off switch, expert model and working style"
     $sc.Save()
     Write-Host "Shortcut: $lnk"
   }

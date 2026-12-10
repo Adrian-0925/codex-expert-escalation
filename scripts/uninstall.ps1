@@ -7,8 +7,8 @@
   - A direct registration: the [mcp_servers.orchestrator] / [mcp_servers.relay] tables (and their
     sub-tables), the panel's [[skills.config]] entry for that skill, and the skill copy in
     %USERPROFILE%\.codex\skills\orchestrator or ...\skills\relay.
-  - The expert agent (orchestrator_expert.toml, relay_expert.toml) and the "Codex Orchestrator" /
-    "Codex Relay" shortcuts.
+  - The expert agent (orchestrator_expert.toml, relay_expert.toml) and the "Codex Expert Escalation"
+    shortcuts (also the older "Codex Orchestrator" / "Codex Relay" ones).
   The settings (%USERPROFILE%\.codex\orchestrator\, and ...\relay\ from 0.2.0) and project-level
   .relay\ folders (task records) are left in place; delete them by hand if wanted.
 
@@ -83,6 +83,7 @@ if (-not $OnlyDirect) {
   $paths += (Join-Path $CodexHome "agents\orchestrator_expert.toml")
   $paths += (Join-Path $CodexHome "agents\relay_expert.toml")
   foreach ($d in @([Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("Desktop"))) {
+    $paths += (Join-Path $d "Codex Expert Escalation.lnk")
     $paths += (Join-Path $d "Codex Orchestrator.lnk")
     $paths += (Join-Path $d "Codex Relay.lnk")
   }

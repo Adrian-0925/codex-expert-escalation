@@ -12,7 +12,9 @@ questions or reviews that change nothing, or when the user opts out.
 
 ## 0. Small changes (light mode, unless the MCP instructions do not mention it)
 
-A change to one or two files with nothing hard in it (see `escalation.md` for what counts as hard)
+A change to one or two files with nothing hard in it (never parsing, text/Unicode, dates/time zones,
+floating point, concurrency, security, performance, data formats or public APIs, or an unsettled design
+choice; `escalation.md` has the full list)
 needs no task: make it, then run the tests with the wrapper command given in the `orchestrator_runs`
 tool description (no `--step`), and follow its `advice:` lines. Switch to the full workflow below
 (`orchestrator_start`, saying what you already did) as soon as a hard part appears, the same failure

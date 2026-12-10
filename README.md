@@ -1,11 +1,18 @@
-# Codex Orchestrator
+# Codex Expert Escalation
 
-让 Codex Desktop 的一个任务里，**次旗舰模型做常规工作，旗舰模型只处理明确的难点**，处理完再交回次旗舰继续。
+**一个 Codex 插件：日常模型干活，遇到难点自动交给更强的模型；同时精简测试输出，少花额度。**
+
+- **难点交给专家**：任务一直由你选的日常模型（例如 GPT-6.2 Sol）来做，只把真正难的那一小块（反复修不好的 bug、要拍板的设计、棘手的函数）交给更强的专家模型（例如 GPT-6.2 Astra / max）。专家做完交回，原线程接着做，不重做已完成的部分。
+- **省额度**：测试通过包装命令运行，每个失败完整保留，通过的测试只留计数。同一个失败反复出现会被标出来，提醒换思路或找专家。小改动走轻量模式，不额外调用插件。
+- **装上即用**：在 Codex「设置 → Plugins」里一个开关，开着就自动生效，不用每次手动调用。
+
+> 原名 Codex Orchestrator（再早叫 Codex Relay）。插件 id `orchestrator@codex-orchestrator`、`$orchestrator`、`orchestrator_*` 工具名都没变，已有的安装和配置照常可用。
+
 设计参考了 Google Antigravity Orchestrator 公开描述的"规划/执行交接"机制（见 [docs/research-antigravity.md](docs/research-antigravity.md)），
-按 Codex Desktop 现有的扩展点（skill + 本地 MCP 服务 + 自定义 agent）独立实现。
+按 Codex Desktop 现有的扩展点（skill + 本地 MCP 服务 + 自定义 agent）独立实现，与 OpenAI、Google 无关联。
 
-> 状态：最小原型。离线测试和配置加载已验证；**尚未在 Desktop 里用真实模型跑通**，也**没有测过节省比例**。
-> 详见 [docs/validation.md](docs/validation.md)。
+> 状态：核心流程（自动启用、找专家、交回继续、包装命令、轻量模式）已在 Codex Desktop 里用真实模型实测过，记录见 [docs/validation.md](docs/validation.md) 和 [docs/quota-optimisation.md](docs/quota-optimisation.md)。
+> 能省多少额度**没有可靠的比例数字**：对照样本很少，额度只显示整数百分比。
 
 ## 工作方式
 
@@ -40,7 +47,7 @@ orchestrator_escalate ── 生成结构化交接文件（8 节 + 当前 diff +
 
 ## 安装（Codex 插件）
 
-Orchestrator 以 **Codex 插件**的形式安装：仓库根目录本身就是插件（`.codex-plugin/plugin.json`），同时也是只含这一个插件的插件源（`.agents/plugins/marketplace.json`，名为 `codex-orchestrator`）。插件会带上 orchestrator MCP 服务和 `$orchestrator` skill，安装后在 Codex「设置 → Plugins」里有一个 **Codex Orchestrator** 开关。
+Orchestrator 以 **Codex 插件**的形式安装：仓库根目录本身就是插件（`.codex-plugin/plugin.json`），同时也是只含这一个插件的插件源（`.agents/plugins/marketplace.json`，名为 `codex-orchestrator`）。插件会带上 orchestrator MCP 服务和 `$orchestrator` skill，安装后在 Codex「设置 → Plugins」里有一个 **Codex Expert Escalation** 开关。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
@@ -53,11 +60,11 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 3. 通过 Codex 自带的本地接口（`codex app-server` 的 `marketplace/add`、`plugin/install`）把本目录添加为插件源，并安装 `orchestrator` 插件。配置里只会多出 `[marketplaces.codex-orchestrator]` 和 `[plugins."orchestrator@codex-orchestrator"]` 两项。Codex 会把本目录复制到 `%USERPROFILE%\.codex\plugins\cache\codex-orchestrator\orchestrator\<版本>`；**更新本目录后要重新运行一次脚本**，复制件才会更新。
 4. 若不存在则生成设置文件 `%USERPROFILE%\.codex\orchestrator\orchestrator.toml`：有改名前的 `relay.toml`（`%USERPROFILE%\.codex\relay\` 或本目录 `config\`）就沿用它，否则用示例。设置放在插件目录之外，插件更新时不会丢失。
 5. 加 `-WithNativeAgent` 时，复制 `agents\orchestrator_expert.toml` 到 `%USERPROFILE%\.codex\agents\`（native 后端和 skill 的后备路径使用）。
-6. 在开始菜单和桌面创建 **Codex Orchestrator** 快捷方式（控制面板，见下文）；加 `-NoShortcut` 跳过。
+6. 在开始菜单和桌面创建 **Codex Expert Escalation** 快捷方式（控制面板，见下文），并删掉旧名字的快捷方式；加 `-NoShortcut` 跳过创建。
 
 先核对设置文件里的模型名（`codex debug models` 或 Desktop 模型选择器里能看到的名字），然后**完全退出并重新打开 Codex Desktop**（「文件 → 退出」）。
 
-也可以不用脚本，在 Codex 里手动安装：「设置 → Plugins → Add」添加插件源（本目录，或 `https://github.com/Adrian-0925/codex-relay.git`），然后安装 Codex Orchestrator。这样不会创建设置文件和快捷方式，专家模型按内置默认值。从 GitHub 地址安装已实测（2026-12-07，在一个临时的 Codex 配置目录里）：通过 Codex 的 `marketplace/add` 和 `plugin/install` 接口添加上面的 git 地址后，插件源名为 `codex-orchestrator`，装上 `orchestrator@codex-orchestrator` 0.3.0，插件服务加载 6 个工具。Desktop 设置里「Add」按钮本身还没有逐步点过。
+也可以不用脚本，在 Codex 里手动安装：「设置 → Plugins → Add」添加插件源（本目录，或 `https://github.com/Adrian-0925/codex-relay.git`），然后安装 Codex Expert Escalation。这样不会创建设置文件和快捷方式，专家模型按内置默认值。从 GitHub 地址安装已实测（2026-12-07，在一个临时的 Codex 配置目录里）：通过 Codex 的 `marketplace/add` 和 `plugin/install` 接口添加上面的 git 地址后，插件源名为 `codex-orchestrator`，装上 `orchestrator@codex-orchestrator` 0.3.0，插件服务加载 6 个工具。Desktop 设置里「Add」按钮本身还没有逐步点过。
 
 旧的直接注册方式（不经过插件系统，只追加 `[mcp_servers.orchestrator]` 并复制 skill）还保留，加 `-Direct` 使用。
 
@@ -81,7 +88,7 @@ powershell -ExecutionPolicy Bypass -File D:\Orchestrator\scripts\install.ps1
 
 ## 开关
 
-**推荐：Codex 自带的插件开关。** 开 = orchestrator 模式自动生效，关 = Codex 恢复原样。「设置 → Integrations → Plugins」里的 **Codex Orchestrator** 开关**即时生效**，不用重启。已在 Desktop 26.1201.5006.0 上实测：关掉后右上角提示插件已停用（"... plugin disabled"），新对话里输入 `$` 补全里就没有它了；打开后提示 "enabled"，`$orchestrator` 立刻回到补全里。它写的就是 `config.toml` 里的 `[plugins."orchestrator@codex-orchestrator"] enabled`。
+**推荐：Codex 自带的插件开关。** 开 = orchestrator 模式自动生效，关 = Codex 恢复原样。「设置 → Integrations → Plugins」里的 **Codex Expert Escalation** 开关**即时生效**，不用重启。已在 Desktop 26.1201.5006.0 上实测：关掉后右上角提示插件已停用（"... plugin disabled"），新对话里输入 `$` 补全里就没有它了；打开后提示 "enabled"，`$orchestrator` 立刻回到补全里。它写的就是 `config.toml` 里的 `[plugins."orchestrator@codex-orchestrator"] enabled`。
 
 **工具免确认（可选）。** Desktop 新建的 Work 对话输入框旁没有审批模式（Ask for approval / Approve for me / Full access）选择，每次调用 orchestrator 工具都会弹 "Allow once"，弹窗里最多只能选"本对话允许"。要让所有对话都不再弹，运行：
 
@@ -93,7 +100,7 @@ python -m relay.settings auto-approve on
 
 ## 专家模型与重启（控制面板）
 
-双击桌面或开始菜单里的 **Codex Orchestrator**，会打开一个小窗口，不用输入任何命令：
+双击桌面或开始菜单里的 **Codex Expert Escalation**，会打开一个小窗口，不用输入任何命令：
 
 - **开启 / 关闭 Orchestrator**：一个按钮，和插件开关改的是同一项。点完会问是否马上重启 Codex。
   - 关闭后 Codex 不再加载 orchestrator 服务，`$orchestrator` 也会从补全列表里消失。开启后恢复。

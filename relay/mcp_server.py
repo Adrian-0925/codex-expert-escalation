@@ -25,6 +25,8 @@ LIGHT_INSTRUCTIONS = (
     "ON by default for code edits. Small change (1-2 files, nothing hard): no task, run tests via the "
     "wrapper in orchestrator_runs. Else follow the `orchestrator` skill (orchestrator_start). Not for "
     "pure questions or if the user opts out. `workspace` = project root. "
+    "Never small, whatever the size: parsing, text/Unicode, dates/time zones, floating point, concurrency, "
+    "security, performance, data formats or public APIs, an unsettled design choice. "
     "Switch a small change to the skill if a hard part appears, a failure repeats or it grows past two files. "
     "Codex Orchestrator keeps a task ledger and hands one hard sub-problem at a time to a stronger expert model."
 )
@@ -127,9 +129,12 @@ SCHEMAS = {
                        f'Run tests through the wrapper in your shell: python -X utf8 "{RUN_WRAPPER}" '
                        "[--step <plan step>] -- python -m unittest -v (or -- npm run <test script> / npx playwright test; it "
                        "shows every failure in full, keeps the "
-                       "raw log and flags repeated failures; without a task it records nothing else). A small "
-                       "change done this way that turns hard, repeats a failure or grows past two files: switch to "
-                       "orchestrator_start.",
+                       "raw log and flags repeated failures; without a task it records nothing else). Light mode "
+                       "(no task) is only for routine edits; a change touching parsing, text/Unicode, dates/time "
+                       "zones, floating point, concurrency, security, performance, data formats or public APIs, or "
+                       "an unsettled design choice is never light, however small: use orchestrator_start, so its "
+                       "hard part can go to the expert. A small change done this way that turns hard, repeats a "
+                       "failure or grows past two files: switch to orchestrator_start.",
         "properties": {
             "workspace": WS,
             "action": {"type": "string", "enum": ["list", "search", "expand"]},

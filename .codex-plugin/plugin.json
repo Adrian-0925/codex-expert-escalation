@@ -1,7 +1,7 @@
 {
   "name": "orchestrator",
-  "version": "0.5.4",
-  "description": "Executor/expert orchestration for Codex: the everyday model does the work and hands only hard sub-problems to a stronger expert model, then continues from the expert's handback.",
+  "version": "0.6.0",
+  "description": "Codex plugin: your everyday model does the work, hard sub-problems go to a stronger expert model, and long test output is trimmed to save quota.",
   "author": {
     "name": "Adrian-0925",
     "url": "https://github.com/Adrian-0925"
@@ -9,13 +9,13 @@
   "homepage": "https://github.com/Adrian-0925/codex-relay",
   "repository": "https://github.com/Adrian-0925/codex-relay",
   "license": "MIT",
-  "keywords": ["orchestrator", "escalation", "expert model", "orchestration", "mcp"],
+  "keywords": ["expert model", "escalation", "hard problems", "save quota", "test output", "mcp"],
   "skills": "./skill/",
   "mcpServers": "./.mcp.json",
   "interface": {
-    "displayName": "Codex Orchestrator",
-    "shortDescription": "Executor model works; expert model takes hard sub-problems",
-    "longDescription": "Orchestrator mode keeps a task on your everyday model and escalates only specific hard sub-problems to a stronger expert model through local MCP tools. The expert's result is handed back so the thread continues without redoing work. Not affiliated with or endorsed by OpenAI. Requires Python 3.11+ on PATH as `python`.",
+    "displayName": "Codex Expert Escalation",
+    "shortDescription": "Hard parts go to a stronger model; test output trimmed",
+    "longDescription": "Keeps a coding task on your everyday model and sends only the hard part (a bug it cannot crack, a design decision, a tricky function) to a stronger expert model, then carries on from the expert's answer instead of redoing the work. Test runs go through a wrapper that keeps every failure in full but drops the passing noise, and repeated failures are flagged, so a task uses less quota. Runs as local MCP tools; nothing leaves your machine except the model calls Codex already makes. Not affiliated with or endorsed by OpenAI. Requires Python 3.11+ on PATH as `python`.",
     "developerName": "Adrian-0925",
     "category": "Developer Tools",
     "capabilities": ["Interactive", "Read", "Write"],

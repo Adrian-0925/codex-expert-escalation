@@ -1,4 +1,4 @@
-"""Codex Orchestrator control panel: the on/off switch, the expert model, the working-style switches
+"""Codex Expert Escalation control panel: the on/off switch, the expert model, the working-style switches
 (light mode, eager escalation, tool auto-approve) and the last task's usage. Run with pythonw (no console).
 
 Codex Desktop reads the switch when it starts, so switching here takes effect after a restart
@@ -37,7 +37,7 @@ class Panel:
         self.models: list[dict] = []
         self.results: queue.Queue = queue.Queue()
         self.root.after(100, self.poll)
-        root.title("Codex Orchestrator")
+        root.title("Codex Expert Escalation")
         root.resizable(False, False)
         try:
             root.tk.call("tk", "scaling", root.winfo_fpixels("1i") / 72.0)
@@ -118,7 +118,7 @@ class Panel:
     def finish(self, done, result, error):
         if error is not None:
             self.note_var.set("")
-            messagebox.showerror("Codex Orchestrator", f"{type(error).__name__}: {error}")
+            messagebox.showerror("Codex Expert Escalation", f"{type(error).__name__}: {error}")
             self.show(settings.status())
             return
         done(result)
@@ -199,7 +199,7 @@ class Panel:
         def done(st):
             self.show(st)
             if messagebox.askyesno(
-                    "Codex Orchestrator",
+                    "Codex Expert Escalation",
                     ("已开启" if on else "已关闭") + "，重启 Codex 后生效。现在重启吗？\n\n"
                     "选「是」后，请在 Codex 里点「文件 → 退出」（File → Quit）；它退出后这里会自动重新打开。\n"
                     "正在运行的对话会被中断，对话记录不会丢失。"):
@@ -209,7 +209,7 @@ class Panel:
 
     def restart(self, confirmed: bool = False):
         if not confirmed and not messagebox.askokcancel(
-                "Codex Orchestrator",
+                "Codex Expert Escalation",
                 "点「确定」后，请在 Codex 里点「文件 → 退出」（英文界面是 File → Quit；只关窗口不算退出）。\n"
                 "Codex 退出后，这里会自动重新打开它，设置随之生效（最多等 3 分钟）。\n\n"
                 "正在运行的对话会被中断，对话记录不会丢失。"):
@@ -218,9 +218,9 @@ class Panel:
         def done(res):
             self.show(settings.status())
             if res == "STILL_RUNNING":
-                messagebox.showwarning("Codex Orchestrator", "3 分钟内没有等到 Codex 退出，已停止等待。退出 Codex 后可以再点一次「重启 Codex」。")
+                messagebox.showwarning("Codex Expert Escalation", "3 分钟内没有等到 Codex 退出，已停止等待。退出 Codex 后可以再点一次「重启 Codex」。")
             elif res == "NOT_INSTALLED":
-                messagebox.showwarning("Codex Orchestrator", "没有找到 Codex Desktop。")
+                messagebox.showwarning("Codex Expert Escalation", "没有找到 Codex Desktop。")
 
         self.run(settings.restart_codex, done, "等待 Codex 退出（文件 → 退出）…退出后会自动重新打开。")
 
@@ -259,7 +259,7 @@ class Panel:
     def save(self):
         model, effort = self.model_box.get().strip(), effort_value(self.effort_box.get())
         self.run(lambda: settings.set_expert(model, effort),
-                 lambda st: (self.show(st), messagebox.showinfo("Codex Orchestrator", f"专家模型已保存：{model} / {effort_text(effort)}")),
+                 lambda st: (self.show(st), messagebox.showinfo("Codex Expert Escalation", f"专家模型已保存：{model} / {effort_text(effort)}")),
                  "正在保存…")
 
 

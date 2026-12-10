@@ -1,6 +1,6 @@
 # Codex Desktop 接入：环境、能力核实与路线选择
 
-> 中文原文（2026-12-10）。英文版 [codex-integration.md](../codex-integration.md) 是主版本，之后的更新以英文版为准。
+> 本文译自英文版 [codex-integration.md](../codex-integration.md)，已同步至 2026-12-10。如有出入，以英文版为准。
 
 > 本文写于项目改名之前，保留当时的名字：文中的 `relay` 服务、`relay_*` 工具、`$relay`、`relay_expert`、
 > `~/.codex/skills/relay`，从 0.3.0 起分别叫 `orchestrator` 服务、`orchestrator_*`、`$orchestrator`、
@@ -80,3 +80,5 @@
 3. Desktop 拉起的 MCP 服务再启动 `codex exec`，在 Windows 沙箱（`elevated`）下是否正常。
 4. `native` 后端：`relay_expert` 实际是否以 astra/high 运行（工具说明如此声明，但未运行）。
 5. 用量 hook 的 `token_usage` 实际字段。
+
+更新：第 1–3 项已在 2026-12-07 的 Desktop 验收中确认（见 [acceptance-baseline.md](acceptance-baseline.md)）：技能注入、code mode 下约 70 秒的 MCP 调用，以及 Windows 沙箱下的 `codex exec`。第 4、5 项已于 2026-12-10 确认（见 [quota-optimisation.md](quota-optimisation.md) 第 7.4 节）：原生子 agent 以 gpt-6.2-astra / max 运行，用量 hook 的实际字段也已记录。

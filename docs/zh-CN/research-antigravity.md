@@ -1,6 +1,8 @@
 # Antigravity Orchestrator 调研记录（仅公开来源）
 
-> 中文原文（2026-12-10）。英文版 [research-antigravity.md](../research-antigravity.md) 是主版本，之后的更新以英文版为准。
+> 本文译自英文版 [research-antigravity.md](../research-antigravity.md)，已同步至 2026-12-10。如有出入，以英文版为准。
+>
+> 本文写于项目仍名为 Codex Relay 时。文中的 `relay.toml`、`relay_record` 等现已对应 `orchestrator.toml`、`orchestrator_*`。
 
 调研日期：2026-12-07。本文件只引用公开文档、公开仓库和许可证明确的源码；引用均为转述，不复制原文。
 
@@ -19,7 +21,7 @@
 
 | 编号 | 来源 | 版本 / 时间 | 许可与使用方式 |
 |---|---|---|---|
-| D1 | https://antigravity.google/docs/models/（"Choose a model"，含 Orchestrator 小节） | 2026-12-07 读取 | 官方文档，转述引用 |
+| D1 | https://antigravity.google/docs/models/ （"Choose a model"，含 Orchestrator 小节） | 2026-12-07 读取 | 官方文档，转述引用 |
 | D2 | https://antigravity.google/docs/cli/headless/ | 2026-12-07 读取 | 官方文档，转述引用 |
 | S1 | github.com/google-antigravity/antigravity-sdk-python | commit `97c5c53d`（2026-11-18），SDK 0.1.24 | Apache-2.0，只阅读，不复制代码 |
 | C1 | github.com/google-antigravity/antigravity-cli `CHANGELOG.md` | commit `c639628e`（2026-12-05） | 仓库未附许可证，只引用事实，不复制文字 |
@@ -66,7 +68,7 @@
 | 意外接口 / 未定设计 → 交回 | 能（靠指令） | `relay_escalate` 的 `wrong_assumption` / `design_decision` 原因，由 skill 规定使用时机 |
 | 执行方报告进度、规划方审查 | 部分 | 升级时由服务端把已记录的命令、结果、diff 汇总进交接文件；没有定时强制审查（见限制） |
 | 同模型同档位 → 单模型 | 能 | 两个角色映射到同一模型和档位时，`relay_escalate` 返回 `single_model`，不启动专家 |
-| 共享完整会话历史 | **不迁移** | Codex 子线程若完整分叉历史就会继承父模型、不能换模型（见 codex-integration.md），且成本高。改为结构化交接文件（8 节）+ 当前 diff，专家看到的是筛选后的上下文 |
+| 共享完整会话历史 | **不迁移** | Codex 子线程若完整分叉历史就会继承父模型、不能换模型（见 [codex-integration.md](codex-integration.md)），且成本高。改为结构化交接文件（8 节）+ 当前 diff，专家看到的是筛选后的上下文 |
 | 交接在同一回复内自动发生 | 部分 | exec 后端：一次 MCP 工具调用内完成"交出 → 专家 → 交回"，主线程不需要用户介入 |
 | 平台额度/BYOK 计费 | 不迁移 | 依赖 Google 账户体系；本项目沿用 ChatGPT 订阅登录 |
 | 依赖 Gemini/Claude 具体模型 | 不迁移 | 只保留角色名，模型名由配置给出 |

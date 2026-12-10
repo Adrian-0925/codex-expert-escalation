@@ -1,6 +1,8 @@
 # 第一阶段验收基线（2026-12-07）
 
-> 中文原文（2026-12-10）。英文版 [acceptance-baseline.md](../acceptance-baseline.md) 是主版本，之后的更新以英文版为准。
+> 本文译自英文版 [acceptance-baseline.md](../acceptance-baseline.md)，已同步至 2026-12-10。如有出入，以英文版为准。
+>
+> 本文写于项目改名之前，保留当时的名称。`relay` 服务、`relay_*` 工具和 `$relay` 现分别为 `orchestrator`、`orchestrator_*` 和 `$orchestrator`。
 
 被验收的实现提交：`16e4960`（验收过程中没有修改任何代码）。证据副本：[docs/acceptance/2026-12-07/](../acceptance/2026-12-07/)。
 
@@ -20,7 +22,7 @@
 ## 受控任务（Desktop 26.1201.5006.0，内置 codex 0.174.0-alpha.17）
 
 - 工作区：`D:\relay-demo-run`（`scripts/prepare_demo.ps1` 生成，限制最多 1 次升级）。在 Desktop 中新建项目并信任该文件夹（经所有者同意）。
-- 线程设置：GPT-6.2 Sol / 中；通过技能补全插入 `$relay`，发送 [validation.md](validation.md) 中的提示词。
+- 线程设置：GPT-6.2 Sol / medium；通过技能补全插入 `$relay`，发送 [validation.md](validation.md) 中的提示词。
 - 任务 `20261207-085642-5951`，耗时 4 分 4 秒，结果 completed。
 
 | 环节 | 证据 |

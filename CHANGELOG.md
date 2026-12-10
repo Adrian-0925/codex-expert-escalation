@@ -9,6 +9,7 @@ Numbers quoted below are from small samples in Codex Desktop (see [docs/quota-op
 ## [Unreleased]
 
 ### Added
+- pytest output adapter and optional command rewriting. The wrapper keeps full failure and error blocks, tracks issues by pytest node ID (subtests, including pytest 9's native `subTest` and `subtests` reporting, by node ID plus the subtest description), and folds passing lines, progress and repeated warnings. Output it cannot reconcile is passed through unchanged. Implemented with Codex (gpt-6.2-sol / high) and checked against real pytest 9.2 output.
 - `scripts/bench_exec.py` and the fixture `examples/bench-shipping`: plugin on vs off on a fresh task through `codex exec --ephemeral`, with tokens, command output and the result recorded per run. First results in docs/quota-optimisation.md 7.6.
 - README: a cheaper expert setup (the everyday model at a higher effort, with a per-task cap).
 - `tests/test_meta.py` fails when a test class overrides a `unittest.TestCase` member; `tests/test_bench.py` covers the benchmark parser.

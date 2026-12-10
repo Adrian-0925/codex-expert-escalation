@@ -4,8 +4,8 @@
         [--timeout SEC] -- <command...>
 
 It runs the command to completion in the current directory, saves the full raw log under
-.relay/runs/<run_id>/, prints a structured view for known formats (first version: python -m
-unittest) and the raw output unchanged otherwise, and exits with the command's own exit code.
+.relay/runs/<run_id>/, prints a structured view for unittest, pytest and Playwright, and the raw
+output unchanged otherwise. It exits with the command's own exit code.
 With an active orchestrator task and --step it also records the verification and tracks issues.
 --repeat N runs the command N times in a row (a flakiness check) and reports which failures came
 back every time and which only sometimes; it is recorded as a note, never as failed verifications.

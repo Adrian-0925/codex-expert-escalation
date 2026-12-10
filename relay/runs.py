@@ -22,11 +22,11 @@ import sys
 import time
 from pathlib import Path
 
-from . import playwright_adapter, unittest_adapter
+from . import playwright_adapter, pytest_adapter, unittest_adapter
 from . import workspace as wsmod
 from .state import atomic_write, now
 
-ADAPTERS = {"unittest": unittest_adapter, "playwright": playwright_adapter}
+ADAPTERS = {"unittest": unittest_adapter, "playwright": playwright_adapter, "pytest": pytest_adapter}
 EST_BYTES_PER_TOKEN = 4  # rough estimate for mixed code/English text; always labelled as an estimate
 
 
@@ -60,6 +60,9 @@ def decode(raw: bytes) -> tuple[str, str]:
 
 
 def adapter_for(argv: list[str], cwd: Path | None = None) -> str | None:
+    # pytest's own -m flag selects markers, so identify its launcher before checking Python's -m unittest.
+    if pytest_adapter.detect(argv, cwd):
+        return "pytest"
     if unittest_adapter.detect(argv):
         return "unittest"
     if playwright_adapter.detect(argv, cwd):
@@ -68,12 +71,16 @@ def adapter_for(argv: list[str], cwd: Path | None = None) -> str | None:
 
 
 def resolve(argv: list[str]) -> list[str]:
-    """On Windows `npm`, `npx` and friends are .cmd files that CreateProcess finds only by full name."""
+    """Find Windows launchers that CreateProcess cannot resolve by their shell command names."""
     import shutil
-    if sys.platform == "win32" and argv and not Path(argv[0]).suffix:
-        found = shutil.which(argv[0])
-        if found:
-            return [found, *argv[1:]]
+    if sys.platform == "win32" and argv:
+        command = Path(argv[0])
+        # CreateProcess sees .test as an extension and does not try py.test.exe.
+        candidate = argv[0] + ".exe" if command.name.lower() == "py.test" else argv[0]
+        if candidate != argv[0] or not command.suffix:
+            found = shutil.which(candidate)
+            if found:
+                return [found, *argv[1:]]
     return argv
 
 

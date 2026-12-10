@@ -33,8 +33,8 @@ or `codex exec` as a stand-in expert. Act on any `warning` first.
 
 ## 2. Work
 
-- Run tests with the wrapper command from `next` (`python -m unittest -v`, `pytest`, or a Playwright run such as
-  `npm run test:unit` / `npx playwright test`; `--step <step>`; add `--reproduce` for a run that
+- Run tests with the wrapper command from `next` (`python -m unittest -v`, `pytest`,
+  `npx playwright test`, `jest` / `vitest run`, or `npm run test:unit`; `--step <step>`; add `--reproduce` for a run that
   only reproduces a known failure, `--repeat N` to check whether a failure is flaky (never a loop of
   raw test runs), `--strategy "..."` when retrying a fix). Rerunning unchanged code proves nothing
   new: once a failure is reproducible, diagnose it rather than escalating. It records the

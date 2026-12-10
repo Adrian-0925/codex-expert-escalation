@@ -22,11 +22,12 @@ import sys
 import time
 from pathlib import Path
 
-from . import playwright_adapter, pytest_adapter, unittest_adapter
+from . import jest_adapter, playwright_adapter, pytest_adapter, unittest_adapter, vitest_adapter
 from . import workspace as wsmod
 from .state import atomic_write, now
 
-ADAPTERS = {"unittest": unittest_adapter, "playwright": playwright_adapter, "pytest": pytest_adapter}
+ADAPTERS = {"unittest": unittest_adapter, "playwright": playwright_adapter, "pytest": pytest_adapter,
+            "jest": jest_adapter, "vitest": vitest_adapter}
 EST_BYTES_PER_TOKEN = 4  # rough estimate for mixed code/English text; always labelled as an estimate
 
 
@@ -60,9 +61,10 @@ def decode(raw: bytes) -> tuple[str, str]:
 
 
 def adapter_for(argv: list[str], cwd: Path | None = None) -> str | None:
-    # pytest's own -m flag selects markers, so identify its launcher before checking Python's -m unittest.
-    if pytest_adapter.detect(argv, cwd):
-        return "pytest"
+    # pytest's own -m flag selects markers, so identify it before checking Python's -m unittest.
+    for name in ("pytest", "jest", "vitest"):
+        if ADAPTERS[name].detect(argv, cwd):
+            return name
     if unittest_adapter.detect(argv):
         return "unittest"
     if playwright_adapter.detect(argv, cwd):

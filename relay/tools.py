@@ -430,7 +430,7 @@ def _complete_escalation(store, state, esc, result, run: dict, rl_after, ws) -> 
                 "expert_thread_id": run.get("thread_id"), "events_path": run.get("events_path"),
                 "command": run.get("command")})
     tot = state["expert_usage_totals"]
-    if run.get("seconds"):
+    if run.get("exit_code") is not None or run.get("seconds"):  # it ran, even if it took under 0.05 s
         tot["runs"] += 1
         tot["seconds"] = round(tot["seconds"] + float(run["seconds"]), 1)
     for k, v in (run.get("usage") or {}).items():

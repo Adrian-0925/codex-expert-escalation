@@ -28,6 +28,8 @@ Numbers quoted below are from small samples in Codex Desktop (see [docs/quota-op
 ### Fixed
 - Python bytecode (`__pycache__/`, `*.pyc`) no longer counts as a code change. Where it was not gitignored, the first test run wrote it and a plain rerun of unchanged code looked like a new fix. Found by the new CI, which runs without `PYTHONDONTWRITEBYTECODE`.
 - `unittest` output of "Ran 0 tests ... OK" (Python 3.11 and older; 3.12+ prints `NO TESTS RAN`) is reported as `no_tests`, not `passed`.
+- An expert run that finished in under 0.05 s (rounded to 0.0 s) was left out of the expert run count.
+- Tests: a helper in `tests/test_orchestrator.py` named `fail` shadowed `unittest.TestCase.fail`, so failed assertions in that file were silently swallowed. Renamed; the two tests it hid were corrected (balanced mode was never written to the test config; the expected expert effort was still `high`, the default before 0.4.0).
 
 ## [0.6.0] - 2026-12-10
 

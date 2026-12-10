@@ -42,7 +42,8 @@ class RelayTestBase(unittest.TestCase):
         cmd = json.dumps([sys.executable, FAKE])
         cfg.write_text(
             f"[expert]\nbackend = \"{self.backend}\"\ncodex_command = {cmd}\n"
-            f"[budget]\nexpert_timeout_sec = 5\nmax_escalations_per_task = 2\n" + self.extra_cfg,
+            + (f"escalation_mode = \"{self.escalation_mode}\"\n" if self.escalation_mode else "")
+            + f"[budget]\nexpert_timeout_sec = 5\nmax_escalations_per_task = 2\n" + self.extra_cfg,
             encoding="utf-8")
         self.env_backup = dict(os.environ)
         os.environ["RELAY_CONFIG"] = str(cfg)
@@ -63,7 +64,7 @@ class RelayTestBase(unittest.TestCase):
         args.update(kw)
         return tools.orchestrator_start(args)
 
-    def fail(self, step="fix-f"):
+    def record_fail(self, step="fix-f"):
         return tools.orchestrator_record({"workspace": self.ws, "step": step, "kind": "verification", "outcome": "fail",
                                    "summary": "test failed", "command": "python -m unittest",
                                    "evidence": "AssertionError: 1 != 2"})
@@ -85,8 +86,8 @@ class BalancedModeTests(RelayTestBase):
         out = self.start()
         self.assertEqual(out["escalation_mode"], "balanced")
         self.assertNotIn("eager", out["next"])
-        self.assertEqual(self.fail()["action"], "continue")
-        self.assertEqual(self.fail()["action"], "escalate")
+        self.assertEqual(self.record_fail()["action"], "continue")
+        self.assertEqual(self.record_fail()["action"], "escalate")
 
 
 class EagerModeTests(RelayTestBase):
@@ -116,16 +117,16 @@ class EagerModeTests(RelayTestBase):
 
     def test_first_failure_advises_escalation_except_obvious_slips(self):
         self.start()
-        r = self.fail()
+        r = self.record_fail()
         self.assertEqual(r["action"], "escalate")
         self.assertIn("obvious slip", r["advice"])
-        self.assertEqual(self.fail()["action"], "escalate")
+        self.assertEqual(self.record_fail()["action"], "escalate")
 
     def test_no_escalation_advice_once_budget_is_used(self):
         self.start()
         self.escalate(); self.escalate()
-        self.assertEqual(self.fail()["action"], "continue")
-        self.assertEqual(self.fail()["action"], "stop_and_report")
+        self.assertEqual(self.record_fail()["action"], "continue")
+        self.assertEqual(self.record_fail()["action"], "stop_and_report")
         resumed = self.start()
         self.assertTrue(resumed["resumed"])
         self.assertNotIn("Escalation mode is eager", resumed["next"])
@@ -148,7 +149,7 @@ class ExecBackendTests(RelayTestBase):
 
     def test_escalation_runs_expert_and_records_everything(self):
         self.start()
-        self.fail(); self.fail()
+        self.record_fail(); self.record_fail()
         out = self.escalate()
         self.assertEqual(out["status"], "completed")
         self.assertEqual(out["expert_result"]["status"], "solved")
@@ -165,7 +166,7 @@ class ExecBackendTests(RelayTestBase):
         call = json.loads(Path(self.argv_log).read_text(encoding="utf-8").splitlines()[-1])
         argv = call["argv"]
         self.assertEqual(argv[argv.index("-m") + 1], "gpt-6.2-astra")
-        self.assertIn('model_reasoning_effort="high"', argv)
+        self.assertIn('model_reasoning_effort="max"', argv)  # default expert effort since 0.4.0
         self.assertEqual(argv[argv.index("-s") + 1], "workspace-write")
         self.assertIn("mcp_servers.orchestrator.enabled=false", argv)
         self.assertIn("agents.enabled=false", argv)
@@ -189,7 +190,7 @@ class ExecBackendTests(RelayTestBase):
         out = self.escalate()
         self.assertEqual(out["status"], "refused")
         self.assertEqual(out["action"], "stop_and_report")
-        self.fail(); r = self.fail()
+        self.record_fail(); r = self.record_fail()
         self.assertEqual(r["action"], "stop_and_report")
 
     def test_quota_reached_skips_without_spending_budget(self):
@@ -224,7 +225,7 @@ class ExecBackendTests(RelayTestBase):
 
     def test_resume_and_interrupted_escalation(self):
         self.start()
-        self.fail()
+        self.record_fail()
         store = Store(self.ws)
         state = store.load(store.active_task_id())
         state["escalations"].append({"id": "E1", "status": "running", "backend": "exec", "reason": "x",

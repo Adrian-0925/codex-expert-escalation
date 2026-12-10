@@ -47,7 +47,7 @@
 - 公开发布：2026-12-07 创建公开仓库 https://github.com/Adrian-0925/codex-relay 并推送 `main`（发布前已按第 5 节检查工作区与全部历史）。
 - 对外名称（2026-12-09，所有者确认）：**Codex Expert Escalation**。名字和简介要让不了解项目的人一眼看懂用途。插件显示名、简介、README 开头、控制面板和快捷方式已改；插件 id `orchestrator@codex-orchestrator`、`$orchestrator`、`orchestrator_*` 工具名、`relay/` 包名和 `.relay/` 目录不改（改了会让已有安装失效，界面上也看不到）。
 
-下次公开时要做（对外可见，做之前先确认）：
+2026-12-10 已按所有者确认完成下面三步（0.6.0）：仓库已改名为 https://github.com/Adrian-0925/codex-expert-escalation ，简介和 topics 已设置，插件清单和 README 已换成新地址。原步骤保留如下：
 
 1. GitHub 仓库从 `codex-relay` 改名为 `codex-expert-escalation`（GitHub 会把旧地址自动跳转过去）。
 2. 仓库简介改为："Codex plugin: your everyday model does the work, hard sub-problems go to a stronger expert model, and long test output is trimmed to save quota."；加 topics，例如 `codex`、`codex-plugin`、`mcp`、`llm`、`developer-tools`。

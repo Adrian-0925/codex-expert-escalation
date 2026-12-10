@@ -6,8 +6,8 @@
     "name": "Adrian-0925",
     "url": "https://github.com/Adrian-0925"
   },
-  "homepage": "https://github.com/Adrian-0925/codex-relay",
-  "repository": "https://github.com/Adrian-0925/codex-relay",
+  "homepage": "https://github.com/Adrian-0925/codex-expert-escalation",
+  "repository": "https://github.com/Adrian-0925/codex-expert-escalation",
   "license": "MIT",
   "keywords": ["expert model", "escalation", "hard problems", "save quota", "test output", "mcp"],
   "skills": "./skill/",
@@ -19,8 +19,8 @@
     "developerName": "Adrian-0925",
     "category": "Developer Tools",
     "capabilities": ["Interactive", "Read", "Write"],
-    "websiteURL": "https://github.com/Adrian-0925/codex-relay",
-    "supportURL": "https://github.com/Adrian-0925/codex-relay/issues",
+    "websiteURL": "https://github.com/Adrian-0925/codex-expert-escalation",
+    "supportURL": "https://github.com/Adrian-0925/codex-expert-escalation/issues",
     "composerIcon": "./assets/orchestrator.svg",
     "logo": "./assets/orchestrator.svg",
     "defaultPrompt": [
